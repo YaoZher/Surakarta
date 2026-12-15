@@ -1,7 +1,7 @@
 """Offline matches must use the referee's rules regardless of search version."""
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from engine import Move
 from tools import ai_match
@@ -12,7 +12,9 @@ class OfflineMatchTests(unittest.TestCase):
         options = SimpleNamespace(opponent=ai_match.CURRENT, profile="paper_2022",
                                   opponent_profile="baseline", openings=len(ai_match.OPENINGS),
                                   depth=1, time_ms=5, max_plies=2)
-        report = ai_match.run(options)
+        with patch.object(ai_match.gc, "collect", wraps=ai_match.gc.collect) as collect:
+            report = ai_match.run(options)
+            self.assertEqual(collect.call_count, 2 * options.openings)
         self.assertEqual(report["current_results"]["unresolved"], 2 * options.openings)
         for i, opening in enumerate(ai_match.OPENINGS):
             games = report["games"][2*i:2*i+2]

@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 from contextlib import contextmanager
+import gc
 from hashlib import sha256
 from importlib import import_module, util
 import json
@@ -128,6 +129,10 @@ def run(options):
                 players = {"current": Player(a, options.profile),
                            "opponent": Player(b, options.opponent_profile)}
                 games.append(play(players, black, opening, options))
+            # Dynamic module objects and their large move caches form cycles.
+            # Collect between games, outside either player's timed search.
+            del players, a, b
+            gc.collect()
 
     results = Counter(game["result"] for game in games)
     report = {
