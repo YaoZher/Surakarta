@@ -1,0 +1,40 @@
+import unittest
+
+from engine.board import BoardState, Color, Outcome
+from engine.evaluate import WIN_SCORE, terminal_score
+from engine.search import Searcher, SearchLimits
+from engine.zobrist import hash_board
+
+
+class OutcomeTests(unittest.TestCase):
+    def test_blocked_player_loses_before_draw_rules(self):
+        board = BoardState.from_rows(["BR....", "RR...."] + ["......"] * 4, Color.BLACK)
+        self.assertFalse(board.legal_moves())
+        self.assertTrue(board.legal_moves(Color.RED))
+        self.assertTrue(board.is_terminal())
+        self.assertEqual(board.winner(), Color.RED)
+        self.assertEqual(board.outcome(occurrences=3, no_capture_plies=80),
+                         Outcome(Color.RED, "no_legal_moves"))
+        self.assertEqual(terminal_score(board), -WIN_SCORE)
+        result = Searcher().search(board)
+        self.assertIsNone(result.move)
+        self.assertEqual(result.score, -WIN_SCORE)
+
+    def test_no_capture_limit_draws_even_with_unequal_material(self):
+        board = BoardState.from_rows(
+            ["BR....", ".R....", "......", "......", "....R.", "......"], Color.BLACK)
+        result = Searcher().search(board, SearchLimits(no_capture_plies=79))
+        self.assertEqual(result.move.uci(), "0,0-1,0")
+        self.assertEqual(result.score, 0)
+        child = board.apply(result.move)
+        self.assertEqual(child.outcome(no_capture_plies=80), Outcome(None, "no_capture_80"))
+        self.assertIsNone(child.outcome(no_capture_plies=80, no_capture_limit=0))
+        self.assertIsNone(Searcher().search(child, SearchLimits(no_capture_plies=80)).move)
+
+    def test_repeated_root_is_finished_only_on_third_occurrence(self):
+        board = BoardState.initial()
+        self.assertIsNone(board.outcome(occurrences=2))
+        self.assertEqual(board.outcome(occurrences=3), Outcome(None, "threefold_repetition"))
+        result = Searcher().search(board, SearchLimits(full_history=(hash_board(board),) * 2))
+        self.assertIsNone(result.move)
+        self.assertEqual(result.score, 0)

@@ -48,25 +48,17 @@ OUTER_RING = {(row, col) for row in (2, 3) for col in range(6)} | {
 CENTER = {(2, 2), (2, 3), (3, 2), (3, 3)}
 
 
-def terminal_score(board: BoardState, ply: int = 0) -> int | None:
-    winner = board.winner()
-    if winner is None:
-        if board.is_terminal():
-            return 0
+def terminal_score(
+    board: BoardState, ply: int = 0, *, occurrences: int = 1,
+    no_capture_plies: int = 0, no_capture_limit: int = 80,
+) -> int | None:
+    result = board.outcome(occurrences=occurrences, no_capture_plies=no_capture_plies,
+                           no_capture_limit=no_capture_limit)
+    if result is None:
         return None
-    if winner == board.side_to_move:
-        return WIN_SCORE - ply
-    return -WIN_SCORE + ply
-
-
-def no_capture_terminal_score(board: BoardState, ply: int = 0) -> int:
-    """Score the adjudication used when the no-capture limit is reached."""
-    black = board.count(Color.BLACK)
-    red = board.count(Color.RED)
-    if black == red:
+    if result.winner is None:
         return 0
-    winner = Color.BLACK if black > red else Color.RED
-    return WIN_SCORE - ply if winner == board.side_to_move else -WIN_SCORE + ply
+    return WIN_SCORE - ply if result.winner == board.side_to_move else -WIN_SCORE + ply
 
 
 def evaluate(

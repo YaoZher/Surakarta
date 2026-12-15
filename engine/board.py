@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import IntEnum
+from typing import NamedTuple
 
 from .move import Coord, Move
 
@@ -10,6 +11,11 @@ class Color(IntEnum):
     EMPTY = 0
     BLACK = 1
     RED = 2
+
+
+class Outcome(NamedTuple):
+    winner: Color | None
+    reason: str
 
 
 def opponent(color: Color) -> Color:
@@ -102,23 +108,25 @@ class BoardState:
         rows[move.end[0]][move.end[1]] = moving
         return BoardState(tuple(tuple(row) for row in rows), opponent(moving), self.ply + 1)
 
+    def outcome(
+        self, *, occurrences: int = 1, no_capture_plies: int = 0, no_capture_limit: int = 80,
+    ) -> Outcome | None:
+        """Apply room v1 rules. Occurrences include this board and its side to move."""
+        if not self.count(Color.BLACK):
+            return Outcome(Color.RED if self.count(Color.RED) else None, "no_pieces")
+        if not self.count(Color.RED):
+            return Outcome(Color.BLACK, "no_pieces")
+        if not self.legal_moves():
+            return Outcome(opponent(self.side_to_move), "no_legal_moves")
+        if occurrences >= 3:
+            return Outcome(None, "threefold_repetition")
+        if no_capture_limit > 0 and no_capture_plies >= no_capture_limit:
+            return Outcome(None, f"no_capture_{no_capture_limit}")
+        return None
+
     def is_terminal(self) -> bool:
-        if self.count(Color.BLACK) == 0 or self.count(Color.RED) == 0:
-            return True
-        return not self.legal_moves(Color.BLACK) and not self.legal_moves(Color.RED)
+        return self.outcome() is not None
 
     def winner(self) -> Color | None:
-        black = self.count(Color.BLACK)
-        red = self.count(Color.RED)
-        if black == 0 and red == 0:
-            return None
-        if red == 0:
-            return Color.BLACK
-        if black == 0:
-            return Color.RED
-        if self.is_terminal():
-            if black > red:
-                return Color.BLACK
-            if red > black:
-                return Color.RED
-        return None
+        outcome = self.outcome()
+        return outcome.winner if outcome else None

@@ -8,7 +8,7 @@ from itertools import islice
 
 from .board import BoardState, Color, opponent
 from .eval_config import DEFAULT_EVAL_WEIGHTS, EvalWeights
-from .evaluate import WIN_SCORE, evaluate, no_capture_terminal_score, terminal_score
+from .evaluate import WIN_SCORE, evaluate, terminal_score
 from .move import Move
 from .opening_book import OpeningBook
 from .paper_strategy import opening_order_bonuses
@@ -205,19 +205,17 @@ class Searcher:
 
         deadline = start_time + max(effective_ms, 1) / 1000.0
 
+        terminal = terminal_score(
+            board, occurrences=1 + limits.full_history.count(hash_board(board)),
+            no_capture_plies=limits.no_capture_plies, no_capture_limit=limits.no_capture_limit,
+        )
+        if terminal is not None:
+            return SearchResult(None, terminal, 0, 0, 0.0, False)
+
         legal_moves = board.legal_moves()
         self._root_opening_bonuses = (opening_order_bonuses(
             board, legal_moves, own_move_count=limits.move_count,
         ) if self.paper_opening_ordering else {})
-        if not legal_moves:
-            terminal = terminal_score(board)
-            score = terminal if terminal is not None else self._evaluate(
-                board,
-                limits.no_capture_plies,
-                limits.recent_hashes,
-            )
-            return SearchResult(None, score, 0, 0, 0.0, False)
-
         ordered = self._order_moves(board, legal_moves, None, depth=1, recent_moves=limits.recent_moves,
                                     opening_bonuses=self._root_opening_bonuses)
         best_move = ordered[0]
@@ -430,30 +428,21 @@ class Searcher:
         self._check_time(deadline)
         self.stats.nodes += 1
 
-        terminal = terminal_score(board, ply)
+        board_hash = hash_board(board)
+        terminal = terminal_score(
+            board, ply, occurrences=1 + limits.full_history.count(board_hash) + path_history.count(board_hash),
+            no_capture_plies=no_capture_plies, no_capture_limit=limits.no_capture_limit,
+        )
         if terminal is not None:
             return terminal
 
-        if limits.no_capture_limit > 0 and no_capture_plies >= limits.no_capture_limit:
-            return no_capture_terminal_score(board, ply)
-
-        board_hash = hash_board(board)
-        key = self._tt_key(board, no_capture_plies, path_history)
-
-        # ── Module‑3: 3‑fold repetition via full game history ──
-        full_count = sum(1 for h in limits.full_history if h == board_hash)
-        in_path = path_history.count(board_hash)
-        if full_count + in_path >= 2:
-            # A real threefold repetition is a draw.  Move ordering and the
-            # recent-position heuristic handle cycle avoidance separately.
-            return 0
-
         if depth <= 0:
             return self._quiescence(
-                board, alpha, beta, ply, deadline, 0,
-                no_capture_plies, recent_hashes, limits.no_capture_limit,
+                board, alpha, beta, ply, deadline, 0, no_capture_plies, recent_hashes,
+                limits.no_capture_limit, limits.full_history + path_history,
             )
 
+        key = self._tt_key(board, no_capture_plies, path_history)
         entry = self.table.get(key)
         self.stats.tt_probes += 1
         alpha_original = alpha
@@ -472,8 +461,6 @@ class Searcher:
         best_score = -INF
         best_move: Move | None = None
         moves = board.legal_moves()
-        if not moves:
-            return evaluate(board, weights=self.eval_weights)
 
         searched = 0
         for move in self._order_moves(
@@ -536,19 +523,20 @@ class Searcher:
         no_capture_plies: int,
         recent_hashes: set[int],
         no_capture_limit: int = 80,
+        history: tuple[int, ...] = (),
     ) -> int:
         self._check_time(deadline)
         self.stats.qnodes += 1
 
-        # ── Module‑1.3: don't truncate at terminal_score when captures remain ──
-        terminal = terminal_score(board, ply)
-        if terminal is not None:
-            captures = board.legal_captures()
-            if not captures:
+        # Negamax checked the first node. A capture makes all previous
+        # positions unreachable. Quiet defensive extensions retain history.
+        if qdepth:
+            terminal = terminal_score(
+                board, ply, occurrences=1 + history.count(hash_board(board)) if history else 1,
+                no_capture_plies=no_capture_plies, no_capture_limit=no_capture_limit,
+            )
+            if terminal is not None:
                 return terminal
-
-        if no_capture_limit > 0 and no_capture_plies >= no_capture_limit:
-            return no_capture_terminal_score(board, ply)
 
         enemy_captures = board.legal_captures(opponent(board.side_to_move))
         under_threat = bool(enemy_captures)
@@ -584,6 +572,7 @@ class Searcher:
                 0 if move.is_capture else no_capture_plies + 1,
                 recent_hashes,
                 no_capture_limit,
+                () if move.is_capture else history + (hash_board(board),),
             )
             if score >= beta:
                 self.stats.threat_extensions += 1
