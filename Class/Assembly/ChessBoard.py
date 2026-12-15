@@ -661,23 +661,16 @@ class ChessBoard:
             screen:窗口
         '''
 
-        ai = None
-        self.clear_selection()
-
-        # 如果黑方AI启用且当前是黑方行棋
-        if self.ai_black.is_start and Globals.is_black:
-            ai = self.ai_black
-
-        # 如果红方AI启用且当前是红方行棋
-        elif self.ai_red.is_start and not Globals.is_black:
-            ai = self.ai_red
-
-        if ai is None:
+        ai = self.ai_black if Globals.is_black else self.ai_red
+        if not ai.is_start:
             return None
-
-        self.last_ai = ai
-        ai.getChessLocs(self)
         chess1, chess2 = ai.ai_move(self)
+        return self.apply_ai_move(screen, ai, chess1, chess2)
+
+    def apply_ai_move(self, screen, ai, chess1, chess2):
+        """Apply a completed search only on the Pygame thread."""
+        self.last_ai = ai
+        self.clear_selection()
 
         # 判断游戏结束，不行棋
         if Globals.red == 0 or Globals.black == 0:

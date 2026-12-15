@@ -83,21 +83,30 @@ class SearchAI:
         return BoardState.from_rows(rows, side_to_move=self.engine_color)
 
     def ai_move(self, chess_board):
-        self.last_error = ""
-        self.used_fallback = False
-        self.time_forfeit = False
-        self._move_count += 1
+        """Compatibility entry point for callers that need a synchronous move."""
         try:
             board = self.to_engine_board(chess_board)
-            legal_moves = board.legal_moves()
         except Exception as error:
             self.last_result = None
             self.last_error = f"board conversion failed: {error}"
             return None, None
-
-        if not legal_moves:
-            self.last_result = SearchResult(None, 0, 0, 0, 0.0, False)
+        limits = self.begin_turn(board)
+        if limits is None:
             return None, None
+        try:
+            result = self.searcher.search(board, limits)
+        except Exception as error:
+            result = error
+        return self.finish_turn(board, result, chess_board)
+
+    def begin_turn(self, board: BoardState) -> SearchLimits | None:
+        """Prepare immutable search inputs on the thread that owns the UI."""
+        self.last_error = ""
+        self.used_fallback = False
+        self.time_forfeit = False
+        if not board.legal_moves():
+            self.last_result = SearchResult(None, 0, 0, 0, 0.0, False)
+            return None
 
         self._sync_observed_position(board)
         full_history = tuple(self._history[:-1])
@@ -109,61 +118,53 @@ class SearchAI:
                 self.time_forfeit = True
                 self.last_result = SearchResult(None, 0, 0, 0, 0.0, False)
                 self.last_error = "AI total clock expired before search"
-                return None, None
+                return None
             budget_ms = self.clock.allocate_turn_ms(
                 self.engine_color,
                 expected_remaining_turns=self._estimate_remaining_turns(board),
             )
             budget_ms = min(budget_ms, self.time_ms)
         self.last_budget_ms = budget_ms
+        return SearchLimits(
+            max_depth=self.max_depth,
+            time_ms=budget_ms,
+            recent_hashes=recent_hashes,
+            no_capture_plies=self._no_capture_plies,
+            no_capture_limit=self.no_capture_limit,
+            full_history=full_history,
+            move_count=self._move_count + 1,
+        )
 
-        try:
-            result = self.searcher.search(
-                board,
-                SearchLimits(
-                    max_depth=self.max_depth,
-                    time_ms=budget_ms,
-                    recent_hashes=recent_hashes,
-                    no_capture_plies=self._no_capture_plies,
-                    no_capture_limit=self.no_capture_limit,
-                    full_history=full_history,
-                    move_count=self._move_count,
-                ),
-            )
-        except Exception as error:
+    def stop_clock(self):
+        if self.clock is not None:
+            self.clock.stop_turn(self.engine_color)
+
+    def finish_turn(self, board: BoardState, result: SearchResult | Exception, chess_board):
+        """Validate the worker result before updating game history or touching pieces."""
+        self.stop_clock()
+        legal_moves = board.legal_moves()
+        if isinstance(result, Exception):
             self.last_result = self._fallback_result(legal_moves[0])
-            self.last_error = f"search failed: {error}"
+            self.last_error = f"search failed: {result}"
+            self.used_fallback = True
+        elif result.move not in legal_moves:
+            self.last_result = self._fallback_result(legal_moves[0], result)
+            self.last_error = "search returned illegal move"
             self.used_fallback = True
         else:
-            if result.move not in legal_moves:
-                self.last_result = self._fallback_result(legal_moves[0], result)
-                self.last_error = "search returned illegal move"
-                self.used_fallback = True
-            else:
-                self.last_result = result
-        finally:
-            if self.clock is not None:
-                self.clock.stop_turn(self.engine_color)
+            self.last_result = result
 
         if self.clock is not None and self.clock.is_expired(self.engine_color):
             self.time_forfeit = True
             self.last_error = "AI total clock expired during search"
             return None, None
 
-        # Record the resulting position hash for 3‑fold detection
-        if self.last_result.move is not None and self.last_result.move in legal_moves:
-            try:
-                child = board.apply(self.last_result.move)
-                self._history.append(hash_board(child))
-                self._last_observed_counts = (
-                    child.count(Color.BLACK),
-                    child.count(Color.RED),
-                )
-                self._no_capture_plies = (
-                    0 if self.last_result.move.is_capture else self._no_capture_plies + 1
-                )
-            except ValueError:
-                pass
+        # Cancelled or forfeited searches must never advance the move count.
+        self._move_count += 1
+        child = board.apply(self.last_result.move)
+        self._history.append(hash_board(child))
+        self._last_observed_counts = (child.count(Color.BLACK), child.count(Color.RED))
+        self._no_capture_plies = 0 if self.last_result.move.is_capture else self._no_capture_plies + 1
 
         start = self.last_result.move.start
         end = self.last_result.move.end

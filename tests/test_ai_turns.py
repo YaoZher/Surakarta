@@ -15,12 +15,28 @@ import pygame
 from Class.Element.SearchAI import SearchAI
 from Class.GameManager import GameManage
 from Class.Globals import Globals
+from engine.time_control import TotalClock
 from engine.board import BoardState
 from engine.search import SearchResult
 from engine.zobrist import hash_board
 
 
 class SearchAdapterTests(unittest.TestCase):
+    def test_stop_search_charges_elapsed_time_without_recording_a_move(self):
+        ai = SearchAI("black")
+        now = [1.0]
+        ai.clock = TotalClock(now=lambda: now[0])
+        board = BoardState.initial()
+        limits = ai.begin_turn(board)
+        now[0] += 0.25
+        ai.stop_clock()
+        now[0] += 2.0
+        self.assertEqual(ai.clock.elapsed_ms(ai.engine_color), 250.0)
+        self.assertEqual(ai._history, [hash_board(board)])
+        self.assertEqual(ai._move_count, 0)
+        self.assertEqual(ai.begin_turn(board).move_count, limits.move_count)
+        ai.stop_clock()
+
     def test_red_sees_initial_position_without_double_counting_black_move(self):
         ai = SearchAI("red")
         initial = BoardState.initial()
