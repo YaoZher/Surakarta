@@ -553,6 +553,11 @@ class Searcher:
             if terminal is not None:
                 return terminal
 
+        if board.count(board.side_to_move) == 1 and self._last_piece_trapped(
+            board, no_capture_plies, no_capture_limit, history,
+        ):
+            return -WIN_SCORE + ply + 2
+
         enemy_captures = board.legal_captures(opponent(board.side_to_move))
         under_threat = bool(enemy_captures)
 
@@ -595,6 +600,20 @@ class Searcher:
             if score > alpha:
                 alpha = score
         return alpha
+
+    @staticmethod
+    def _last_piece_trapped(board, no_capture_plies, no_capture_limit, history):
+        """Every legal move of the last man must permit an immediate winning capture."""
+        for move in board.legal_moves():
+            child = board.apply(move)
+            if not child.legal_captures():
+                return False
+            if not move.is_capture:
+                if no_capture_limit > 0 and no_capture_plies + 1 >= no_capture_limit:
+                    return False
+                if history.count(hash_board(child)) >= 2:
+                    return False
+        return True
 
     def _defensive_extension_moves(
         self,

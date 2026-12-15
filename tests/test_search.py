@@ -49,6 +49,20 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(result.move.uci(), "4,5-5,5")
         self.assertFalse(board.apply(result.move).legal_captures())
 
+    def test_shallow_search_forces_capture_of_last_piece(self):
+        board = BoardState.from_rows(
+            [".B....", "......", "......", "..BBB.", "..B...", "R....B"], Color.BLACK)
+        searcher = Searcher(eval_weights=get_eval_weights("paper_2022"))
+        result = searcher.search(board, SearchLimits(1, 1000))
+        self.assertEqual(result.score, WIN_SCORE - 3)
+        child = board.apply(result.move)
+        replies = [child.apply(move) for move in child.legal_moves()]
+        self.assertTrue(replies)
+        self.assertTrue(all(reply.legal_captures() for reply in replies))
+        # A reply that draws immediately is an escape, even on a threatened square.
+        self.assertFalse(searcher._last_piece_trapped(child, 79, 80, ()))
+        self.assertFalse(searcher._last_piece_trapped(child, 1, 80, (hash_board(replies[0]),) * 2))
+
     def test_cancellation_stops_before_searching_children(self):
         searcher = Searcher(cancelled=lambda: True)
         result = searcher.search(BoardState.initial())
