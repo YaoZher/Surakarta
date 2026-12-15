@@ -50,18 +50,22 @@ class AISettings:
 
     @classmethod
     def from_dict(cls, payload: object) -> AISettings:
+        defaults = cls()
         if not isinstance(payload, dict):
-            return cls()
-        try:
-            value = cls(
-                depth=int(payload.get("depth", cls.depth)),
-                time_ms=int(payload.get("time_ms", cls.time_ms)),
-                total_time_ms=int(payload.get("total_time_ms", cls.total_time_ms)),
-                eval_profile=str(payload.get("eval_profile", cls.eval_profile)),
-            )
-        except (TypeError, ValueError):
-            return cls()
-        return value.normalized()
+            return defaults
+
+        def read_int(key: str, default: int) -> int:
+            try:
+                return int(payload.get(key, default))
+            except (TypeError, ValueError, OverflowError):
+                return default
+
+        return cls(
+            depth=read_int("depth", defaults.depth),
+            time_ms=read_int("time_ms", defaults.time_ms),
+            total_time_ms=read_int("total_time_ms", defaults.total_time_ms),
+            eval_profile=str(payload.get("eval_profile", defaults.eval_profile)),
+        ).normalized()
 
     @classmethod
     def load(cls, path: Path = SETTINGS_PATH) -> AISettings:

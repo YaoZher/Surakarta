@@ -8,6 +8,7 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 
 from Class.Element.Timer import Timer
+from Class.Settings import AISettings
 
 
 class TimerTests(unittest.TestCase):
@@ -25,3 +26,14 @@ class TimerTests(unittest.TestCase):
         self.assertTrue(timer.is_stop)
         self.assertEqual(timer.miliseconds, 0)
         textbox.updateContent.assert_called_with(screen, "用时：00:00")
+
+
+class SettingsTests(unittest.TestCase):
+    def test_legacy_settings_keep_values_without_total_clock(self):
+        payload = {"depth": 7, "time_ms": 250, "eval_profile": "solid"}
+        self.assertEqual(AISettings.from_dict(payload), AISettings(**payload))
+
+    def test_invalid_fields_fall_back_independently(self):
+        payload = {"depth": None, "time_ms": "500", "total_time_ms": "invalid"}
+        self.assertEqual(AISettings.from_dict(payload), AISettings(time_ms=500))
+        self.assertEqual(AISettings.from_dict(None), AISettings())
