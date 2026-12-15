@@ -7,6 +7,14 @@ from engine.rules import QUIET_DIRECTIONS, can_capture, find_capture_route, in_b
 
 
 class MoveGenerationTests(unittest.TestCase):
+    def test_same_row_move_preserves_parent_and_shares_untouched_rows(self):
+        board = BoardState.from_rows(["B....R"] + ["......"] * 5, Color.BLACK)
+        child = board.apply(Move((0, 0), (0, 1)))
+        self.assertEqual(child.to_rows()[0], ".B...R")
+        self.assertEqual(board.to_rows()[0], "B....R")
+        self.assertIs(child.cells[1], board.cells[1])
+        self.assertEqual(child.count(Color.BLACK), 1)
+
     def test_move_order_and_capture_routes(self):
         rng = random.Random(20261214)
         for _ in range(4):

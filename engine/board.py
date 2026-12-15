@@ -80,7 +80,7 @@ class BoardState:
         return self.cells[row][col]
 
     def count(self, color: Color) -> int:
-        return sum(cell == color for row in self.cells for cell in row)
+        return sum(row.count(color) for row in self.cells)
 
     def legal_moves(self, color: Color | None = None) -> list[Move]:
         from .rules import generate_legal_moves
@@ -103,10 +103,13 @@ class BoardState:
         elif target != Color.EMPTY:
             raise ValueError("quiet move target must be empty")
 
-        rows = [list(row) for row in self.cells]
-        rows[move.start[0]][move.start[1]] = Color.EMPTY
-        rows[move.end[0]][move.end[1]] = moving
-        return BoardState(tuple(tuple(row) for row in rows), opponent(moving), self.ply + 1)
+        # Unchanged rows are immutable and can be shared by sibling nodes.
+        rows = list(self.cells)
+        r, c = move.start
+        rows[r] = rows[r][:c] + (Color.EMPTY,) + rows[r][c + 1:]
+        r, c = move.end
+        rows[r] = rows[r][:c] + (moving,) + rows[r][c + 1:]
+        return BoardState(tuple(rows), opponent(moving), self.ply + 1)
 
     def outcome(
         self, *, occurrences: int = 1, no_capture_plies: int = 0, no_capture_limit: int = 80,
