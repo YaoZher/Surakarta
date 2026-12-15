@@ -209,11 +209,7 @@ class GameManage:
     def _draw_scene(self):
         """Redraw the stable scene before repainting a modal overlay."""
         self.screen.fill(self.screen_color)
-        self.chess_board.draw(self.screen)
-        self.chess_board.drawChess(self.screen)
-        self.chess_manual.draw(self.screen)
-        self.user_panel.draw(self.screen)
-        self.menu.draw(self.screen)
+        self.network.redraw()
         self.settings_panel.draw(self.screen)
 
     def toggle_language(self):

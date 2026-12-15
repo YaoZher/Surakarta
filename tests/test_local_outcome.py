@@ -62,6 +62,13 @@ class LocalOutcomeTests(unittest.TestCase):
         self.game._tick_local_game()
         self.assert_finished("# 红方获胜（无合法走法）")
 
+    def test_dismissing_settings_restores_result_on_screen(self):
+        self.game.game_over(result="# 黑方获胜")
+        last = self.game.chess_manual.textboxes[-1]
+        with patch.object(last, "draw", wraps=last.draw) as redraw:
+            self.game._draw_scene()
+            redraw.assert_called_once_with(self.game.screen)
+
     def test_quiet_ply_limit(self):
         self.game._no_capture_plies = 79
         self.assertTrue(self.board.moveChess(self.game.screen, (2, 3), (2, 4)))
