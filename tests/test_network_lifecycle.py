@@ -1,4 +1,5 @@
 """Live loopback checks for room cancellation, settlement and cleanup."""
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -134,3 +135,55 @@ class RoomLifecycleTests(unittest.TestCase):
             reconnect.assert_not_called()
         self.assertEqual(self.game.recorder.revision, revision)
         self.assertTrue(self.game.export_record().is_file())
+
+    def play_one_move(self):
+        self.ready()
+        self.assertTrue(self.session.client.send(
+            "move", revision=self.session.state["revision"], start=[1, 0], end=[2, 0]))
+        self.wait_for(lambda: self.session.state["ply"] == self.peer_state["ply"] == 1)
+
+    def check_host_departure(self):
+        self.wait_for(lambda: self.peer_state["status"] == "finished" and not self.game.network.active)
+        self.assertEqual(self.peer_state["result"], {"winner": "red", "reason": "leave"})
+        self.assertEqual(self.peer_state["ply"], 1)
+        history = next(self.folder.glob("*/*.jsonl")).read_text(encoding="utf-8").splitlines()
+        records = [json.loads(line) for line in history]
+        self.assertFalse(any(record["status"] == "interrupted" for record in records))
+        self.assertEqual(sum(record["status"] == "finished" for record in records), 1)
+        self.assertEqual(records[-1]["program_result"], "# 红方获胜（离开房间）")
+        self.assertEqual(len(records[-1]["moves"]), 1)
+
+    def test_lan_host_waits_for_result_before_stopping_embedded_server(self):
+        self.addCleanup(self.session.shutdown)
+        self.session.perform({"action": "host", "name": "房主", "port": 0})
+        self.wait_for(lambda: self.session.state is not None)
+        self.url = f"ws://127.0.0.1:{self.session.server.port}"
+        self.join_guest()
+        self.play_one_move()
+        self.session.perform({"action": "leave"})
+        self.assertTrue(self.session.active)
+        self.session.perform({"action": "leave"})
+        self.check_host_departure()
+
+    def test_online_leave_records_final_result_on_departing_side(self):
+        self.pair()
+        self.play_one_move()
+        self.session.perform({"action": "leave"})
+        self.check_host_departure()
+
+    def test_shutdown_without_more_game_ticks_waits_for_settlement(self):
+        self.pair()
+        self.play_one_move()
+        self.session.shutdown()
+        self.check_host_departure()
+
+    def test_unacknowledged_leave_times_out_as_interrupted(self):
+        self.pair()
+        self.play_one_move()
+        with patch("Class.NetworkSession.LEAVE_TIMEOUT", 0.05):
+            with patch.object(self.session.client, "send", return_value=True):
+                self.session.perform({"action": "leave"})
+                self.wait_for(lambda: not self.game.network.active)
+        record = json.loads(next(self.folder.glob("*/*.json")).read_text(encoding="utf-8"))
+        self.assertEqual(record["status"], "interrupted")
+        self.assertIsNone(record["program_result"])

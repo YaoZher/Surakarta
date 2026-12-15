@@ -9,6 +9,7 @@ import queue
 import re
 import socket
 import threading
+import time
 
 import pygame
 
@@ -19,6 +20,9 @@ from Class.MatchRecord import GameRecorder
 from engine.board import BoardState, Color
 from networking.client import NetworkClient
 from networking.server import EmbeddedServer
+
+
+LEAVE_TIMEOUT = 3.0
 
 
 REASONS = {
@@ -98,6 +102,7 @@ class NetworkSession:
         self._result_recorded = False
         self._local_controls = None
         self._record_warning = ""
+        self._leave_deadline = None
 
     @property
     def active(self):
@@ -136,6 +141,8 @@ class NetworkSession:
             self.panel.message = message
 
     def handle_event(self, event):
+        if self._leave_deadline is not None:
+            return True
         if self.game.settings_panel.visible and not self.active:
             return False
         if self.panel.visible:
@@ -152,7 +159,6 @@ class NetworkSession:
                 if menu_index == 2:
                     self.game.export_record()
                 elif menu_index == 3:
-                    self.game._save_record("exit")
                     self.shutdown()
                     pygame.quit()
                     raise SystemExit
@@ -163,6 +169,8 @@ class NetworkSession:
         return self.active
 
     def perform(self, action):
+        if self._leave_deadline is not None:
+            return
         command = action["action"]
         if command == "close":
             self.panel.visible = False
@@ -177,10 +185,10 @@ class NetworkSession:
             if not self._board_initialized:
                 self._cancel_initial_connection("已取消连接，可修改信息后重试")
                 return
-            self.game._save_record("exit")
-            self.shutdown()
-            Globals.reset()
-            self.game.__init__()
+            if self.finished:
+                self._return_to_local()
+            else:
+                self._request_leave()
         elif self.finished:
             return
         elif command == "reconnect" and self.client:
@@ -279,6 +287,11 @@ class NetworkSession:
             self._connect(f"ws://127.0.0.1:{server.port}", name, "create")
         if not self.client:
             return
+        self._drain_client()
+        if self._leave_deadline is not None and self._leave_complete():
+            self._return_to_local()
+
+    def _drain_client(self):
         for event in self.client.poll():
             # Once the result is saved, a peer departure or server cleanup
             # must not overwrite it, save it again or invite a reconnect.
@@ -489,13 +502,44 @@ class NetworkSession:
             self.redraw()
             self.panel.draw(self.game.screen)
 
+    def _request_leave(self):
+        # Keep the transport and embedded server alive while the room settles.
+        # Normal panel exits continue to render and poll on the main thread.
+        self._leave_deadline = time.monotonic()
+        if self.client.connected and self.client.send("leave"):
+            self._leave_deadline += LEAVE_TIMEOUT
+            self._set_message("已发送，等待确认")
+
+    def _leave_complete(self):
+        seat = self.state["players"].get(self.client.color)
+        return (self.finished or not seat or not seat["connected"] or
+                self.connection_status in ("disconnected", "error") or
+                time.monotonic() >= self._leave_deadline)
+
+    def _return_to_local(self):
+        self.shutdown()
+        Globals.reset()
+        self.game.__init__()
+
     def shutdown(self):
         with self._startup_lock:
             self._generation += 1
             self.starting = False
         if self.client:
-            self.client.close(leave=True)
+            if self._board_initialized and not self.finished:
+                # Window close has no more game-loop ticks to process the
+                # final state. Reuse the panel's deadline and bounded wait.
+                if self._leave_deadline is None:
+                    self._request_leave()
+                self._drain_client()
+                while not self._leave_complete():
+                    time.sleep(0.01)
+                    self._drain_client()
+                if not self.finished and self.game.recorder is not None:
+                    self.game._save_record("exit")
+            self.client.close(leave=not self._board_initialized)
             self.client = None
+            self._leave_deadline = None
         if self.server:
             server, self.server = self.server, None
             threading.Thread(target=server.stop, name="surakarta-lan-stop", daemon=True).start()
