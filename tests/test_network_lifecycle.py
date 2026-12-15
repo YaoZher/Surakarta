@@ -1,0 +1,113 @@
+"""Live loopback checks for room cancellation, settlement and cleanup."""
+import os
+from pathlib import Path
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+os.environ["SDL_VIDEODRIVER"] = "dummy"
+os.environ["SDL_AUDIODRIVER"] = "dummy"
+os.environ["PYGAME_HIDE_SUPPORT_PROMPT"] = "1"
+
+import pygame
+
+from Class.GameManager import GameManage
+from Class.Globals import Globals
+from networking.client import NetworkClient
+from networking.server import EmbeddedServer
+
+
+class RoomLifecycleTests(unittest.TestCase):
+    def setUp(self):
+        records = tempfile.TemporaryDirectory()
+        self.addCleanup(records.cleanup)
+        self.folder = Path(records.name)
+        record_patch = patch("Class.GameManager.RECORDS_DIR", self.folder)
+        record_patch.start()
+        self.addCleanup(record_patch.stop)
+        self.addCleanup(pygame.quit)
+        Globals.reset()
+        self.game = GameManage()
+        self.session = self.game.network
+        self.peer = None
+        self.peer_state = None
+
+    def wait_for(self, condition):
+        deadline = time.monotonic() + 6
+        while time.monotonic() < deadline:
+            self.game.network.poll()
+            if self.peer:
+                for event in self.peer.poll():
+                    if event["type"] == "state":
+                        self.peer_state = event
+            if condition():
+                return
+            time.sleep(0.01)
+        self.fail(f"Room did not reach expected state: {self.session.panel.message}")
+
+    def pair(self, **options):
+        server = EmbeddedServer("127.0.0.1", 0, cleanup_interval=0.02, **options).start()
+        self.addCleanup(server.stop)
+        self.addCleanup(self.session.shutdown)
+        self.url = f"ws://127.0.0.1:{server.port}"
+        self.session.panel.mode = "online"
+        self.session.perform({"action": "connect", "name": "房主", "url": self.url, "mode": "create"})
+        self.wait_for(lambda: self.session.state is not None)
+        self.join_guest()
+
+    def join_guest(self):
+        self.peer_state = None
+        self.peer = NetworkClient(self.url, name="来宾")
+        self.addCleanup(self.peer.close)
+        self.assertTrue(self.peer.start(mode="join", room=self.session.client.room))
+        self.wait_for(lambda: self.peer_state and self.session.state["players"]["red"])
+
+    def check_guest_released(self):
+        self.wait_for(lambda: self.session.state["players"]["red"] is None)
+        self.assertEqual(self.session.state["status"], "waiting")
+        self.assertIsNone(self.session.state["result"])
+        self.assertFalse(self.session.state["players"]["black"]["ready"])
+        self.assertIsNone(self.game.recorder)
+        self.join_guest()
+        self.assertEqual(self.peer_state["status"], "waiting")
+
+    def test_leaving_before_start_releases_guest_and_clears_ready(self):
+        self.pair()
+        self.session.perform({"action": "ready"})
+        self.wait_for(lambda: self.peer_state["players"]["black"]["ready"])
+        self.assertTrue(self.peer.send("leave"))
+        self.check_guest_released()
+
+    def test_guest_expiry_before_start_does_not_award_win(self):
+        self.pair(reconnect_seconds=0.15)
+        self.peer.close()
+        self.check_guest_released()
+
+    def test_host_exit_before_start_cancels_without_recording_a_draw(self):
+        self.pair()
+        self.assertTrue(self.session.client.send("leave"))
+        self.wait_for(lambda: self.session.state["status"] == "finished")
+        self.assertEqual(self.session.state["result"], {"winner": None, "reason": "cancelled"})
+        self.assertIsNone(self.game.recorder)
+        self.assertFalse(list(self.folder.iterdir()))
+
+    def test_resign_rejected_before_start(self):
+        self.pair()
+        self.session.perform({"action": "resign"})
+        self.wait_for(lambda: "双方就绪" in self.session.panel.message)
+        self.assertEqual(self.session.state["status"], "waiting")
+        self.assertIsNone(self.game.recorder)
+
+    def test_host_disconnect_timeout_cancels_before_start(self):
+        self.pair(reconnect_seconds=0.15)
+        self.session.client.close()
+        self.wait_for(lambda: self.peer_state["status"] == "finished")
+        self.assertEqual(self.peer_state["result"], {"winner": None, "reason": "cancelled"})
+
+    def test_idle_waiting_room_does_not_create_a_record(self):
+        self.pair(idle_seconds=0.6)
+        self.wait_for(lambda: self.session.state["status"] == "finished")
+        self.assertEqual(self.session.state["result"]["reason"], "idle_timeout")
+        self.assertIsNone(self.game.recorder)
+        self.assertFalse(list(self.folder.iterdir()))

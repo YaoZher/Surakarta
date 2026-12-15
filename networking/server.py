@@ -205,9 +205,20 @@ class RoomService:
         room.activity = time.monotonic()
 
     def _finish(self, room: Room, winner: str | None, reason: str) -> None:
+        if room.status == "waiting":
+            # Both players can be ready but not yet connected at once.
+            room.black.ready = False
         room.status = "finished"
         room.result = {"winner": winner, "reason": reason}
         room.finished_at = time.monotonic()
+
+    def _vacate_waiting_seat(self, room: Room, color: str) -> None:
+        """The host owns the room. A replacement guest needs fresh consent."""
+        if color == "black":
+            self._finish(room, None, "cancelled")
+        else:
+            room.red = None
+            room.black.ready = False
 
     async def handle(self, socket) -> None:
         if len(self.connections) >= self.max_connections:
@@ -353,7 +364,9 @@ class RoomService:
                 await self._send(socket, self.snapshot(room))
                 return
             if kind == "leave":
-                if room.status != "finished":
+                if room.status == "waiting":
+                    self._vacate_waiting_seat(room, color)
+                elif room.status == "playing":
                     other = "red" if color == "black" else "black"
                     self._finish(room, other if room.player(other) else None, "leave")
                 player.token = secrets.token_urlsafe(32)  # Invalidate explicit departure's token.
@@ -370,6 +383,8 @@ class RoomService:
             if room.status == "finished":
                 raise RequestError("game_finished", "对局已结束")
             if kind == "resign":
+                if room.status != "playing":
+                    raise RequestError("not_ready", "双方准备完成后才能认输")
                 other = "red" if color == "black" else "black"
                 self._finish(room, other if room.player(other) else None, "resign")
             elif kind == "ready":
@@ -432,9 +447,14 @@ class RoomService:
         if room.status == "finished":
             return False
         players = [p for p in (room.black, room.red) if p is not None]
-        if not any(p.socket is None and p.disconnected_at is not None and
-                   now - p.disconnected_at >= self.reconnect_seconds for p in players):
+        expired = next((p for p in players if p.socket is None and
+                        p.disconnected_at is not None and
+                        now - p.disconnected_at >= self.reconnect_seconds), None)
+        if expired is None:
             return False
+        if room.status == "waiting":
+            self._vacate_waiting_seat(room, "black" if expired is room.black else "red")
+            return True
         connected = [c for c in ("black", "red")
                      if room.player(c) and room.player(c).socket is not None]
         winner = connected[0] if len(connected) == 1 and len(players) == 2 else None

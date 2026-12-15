@@ -360,7 +360,11 @@ class NetworkSession:
             name = player["name"] if player else "等待加入"
             # Names remain complete in the room panel and saved match metadata.
             game.user_panel.updateName(game.screen, name[:12], is_up)
-        if state["status"] in ("playing", "finished") and game.recorder is None:
+        # v1 also sends a finished snapshot for a cancelled or idle lobby.
+        # A live game may end before its first move, so ply alone isn't enough.
+        cancelled = (state["status"] == "finished" and not state["moves"] and
+                     not all(p and p["ready"] for p in state["players"].values()))
+        if not cancelled and state["status"] in ("playing", "finished") and game.recorder is None:
             self._start_record()
         while self._recorded_moves < len(state["moves"]):
             game.chess_manual.addRecord(game.screen, state["moves"][self._recorded_moves]["text"])
@@ -369,7 +373,9 @@ class NetworkSession:
         game.user_panel.stopTimer(False)
         if Globals.game_start and both and self.client.connected:
             game.user_panel.startTimer(game.screen, Globals.is_black)
-        if state["status"] == "finished":
+        if cancelled:
+            message = "房间超时" if state["result"]["reason"] == "idle_timeout" else "连接已关闭。"
+        elif state["status"] == "finished":
             result = state["result"]
             winner = {"black": "黑方获胜", "red": "红方获胜", None: "和棋"}[result["winner"]]
             reason = REASONS.get(result["reason"], "对局结束")
@@ -380,7 +386,7 @@ class NetworkSession:
             message = f"{winner} · {reason}"
         elif state["status"] == "waiting":
             message = "等待双方准备"
-            if state["players"].get(self.client.color, {}).get("ready"):
+            if (state["players"].get(self.client.color) or {}).get("ready"):
                 message = "已准备，等待对手"
         elif not both:
             message = "对手断线，等待重连"
