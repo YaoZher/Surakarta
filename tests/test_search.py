@@ -2,10 +2,35 @@ import unittest
 from unittest.mock import patch
 
 from engine.board import BoardState
+from engine.eval_config import get_eval_weights
+from engine.search import SearchLimits
+from engine.zobrist import hash_board
 from engine.search import Searcher, SearchTimeout
 
 
 class SearchTests(unittest.TestCase):
+    def test_forced_draw_outranks_negative_score_despite_recent_position(self):
+        board = BoardState.initial()
+        history = []
+        moves = ("D2C3 E5D4 C3C4 C6C4 E2E3 E6E5 A2B3 "
+                 "F5F4 B1A2 F4F5 A2B1 F5F4 B1A2 F4F5")
+        for text in moves.split():
+            history.append(hash_board(board))
+            start = (int(text[1]) - 1, ord(text[0]) - 65)
+            end = (int(text[3]) - 1, ord(text[2]) - 65)
+            board = board.apply(next(m for m in board.legal_moves()
+                                     if m.start == start and m.end == end))
+        for depth in (2, 4):
+            searcher = Searcher(eval_weights=get_eval_weights("paper_2022"),
+                                paper_opening_ordering=True)
+            result = searcher.search(board, SearchLimits(
+                max_depth=depth, time_ms=10_000, move_count=8, no_capture_plies=10,
+                full_history=tuple(history), recent_hashes=tuple(history[-8:])))
+            self.assertEqual(result.depth, depth)
+            self.assertEqual(result.score, 0)
+            self.assertEqual(result.move.uci(), "1,0-0,1")
+            self.assertEqual(history.count(hash_board(board.apply(result.move))), 2)
+
     def test_cancellation_stops_before_searching_children(self):
         searcher = Searcher(cancelled=lambda: True)
         result = searcher.search(BoardState.initial())

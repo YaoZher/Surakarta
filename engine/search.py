@@ -31,10 +31,7 @@ POSITION_CAPTURE_BONUS = [
 ]
 POSITION_CAPTURE_SCALE = 50
 
-# ── Module‑3: repetition penalty (ref: Kishimoto & Müller 2004 AAAI) ──
-# Must be large enough to override capture scores so the engine never
-# "sacrifices" a piece just to repeat positions.
-REPETITION_PENALTY = 5_000
+# Repetition preferences affect ordering only, never the minimax score.
 RECENT_MOVE_PENALTY = 1_500
 BACKTRACK_PENALTY = 3_500
 
@@ -371,7 +368,6 @@ class Searcher:
         ):
             self._check_time(deadline)
             child = board.apply(move)
-            child_hash = hash_board(child)
             child_no_capture = 0 if move.is_capture else limits.no_capture_plies + 1
             if searched == 0:
                 score = -self._negamax(
@@ -392,9 +388,6 @@ class Searcher:
                         child_no_capture, recent_hashes, path_history,
                         limits,
                     )
-            # ── Module‑3: penalise returning to a recent position ──
-            if child_hash in recent_hashes:
-                score -= REPETITION_PENALTY
             if score > best_score:
                 best_score = score
                 best_move = move
@@ -454,14 +447,6 @@ class Searcher:
             # A real threefold repetition is a draw.  Move ordering and the
             # recent-position heuristic handle cycle avoidance separately.
             return 0
-
-        # ── Module‑3: immediate revisit penalty (kept for path‑local detection) ──
-        # This function returns a score from the current side-to-move's
-        # perspective. A child that repeats a recent position is bad for the
-        # player who just made the move, so the child must receive a positive
-        # score here; negamax then turns it into a negative parent score.
-        if board_hash in recent_hashes:
-            return REPETITION_PENALTY - ply
 
         if depth <= 0:
             return self._quiescence(
