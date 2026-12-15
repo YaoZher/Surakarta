@@ -34,6 +34,8 @@ class NetworkPanel:
         self.hovered: str | None = None
         self._error = False
         self._fonts = {}
+        self._wrap_key = None
+        self._lines = ()
         self.card = pygame.Rect(250, 50, 900, 600)
         self.close_rect = pygame.Rect(1080, 68, 44, 44)
         self.tab_rects = {key: pygame.Rect(282 + index * 280, 142, 276, 42)
@@ -439,18 +441,27 @@ class NetworkPanel:
                 surface.get_rect(topright=position) if I18n.is_rtl() else surface.get_rect(topleft=position))
         screen.blit(surface, rect)
 
-    def _wrapped(self, screen, content, rect, size, color):
-        content = I18n.translate(str(content))
+    def _wrap_lines(self, content, width, size, color):
         lines, current = [], ""
         for char in content[:1500]:
             measured = I18n.render_text(current + char, Theme.FONT_REGULAR, size, color,
                                         localize=False, cache=self._fonts).get_width()
-            if char == "\n" or measured > rect.width:
+            if char == "\n" or measured > width:
                 lines.append(current)
                 current = "" if char == "\n" else char
             else:
                 current += char
         lines.append(current)
+        return tuple(lines)
+
+    def _wrapped(self, screen, content, rect, size, color):
+        # A static status is painted every frame. Measure it once per change.
+        text = I18n.translate(str(content))
+        key = (I18n.language(), text, rect.width, size)
+        if self._wrap_key != key:
+            self._lines = self._wrap_lines(text, rect.width, size, color)
+            self._wrap_key = key
+        lines = self._lines
         height = size + 7
         for index, line in enumerate(lines[:rect.height // height]):
             if index == rect.height // height - 1 and len(lines) > rect.height // height:

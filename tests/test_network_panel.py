@@ -50,6 +50,17 @@ class NetworkPanelTests(unittest.TestCase):
     def tab(self, mode):
         self.click(self.panel.tab_rects[mode])
 
+    def test_unchanged_status_is_measured_once(self):
+        panel = self.panel
+        with patch.object(panel, "_wrap_lines", wraps=panel._wrap_lines) as wrap:
+            panel.message = "等待双方准备"
+            panel.draw(self.screen)
+            panel.draw(self.screen)
+            self.assertEqual(wrap.call_count, 1)
+            panel.message = "对局进行中"
+            panel.draw(self.screen)
+            self.assertEqual(wrap.call_count, 2)
+
     def test_host_action_and_invalid_port(self):
         self.fill("name", "对局玩家")
         self.fill("port", "9000")
