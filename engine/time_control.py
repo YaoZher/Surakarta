@@ -89,7 +89,7 @@ class TotalClock:
         side: Color,
         *,
         expected_remaining_turns: int,
-        reserve_ms: float = 90_000,
+        reserve_ms: float | None = None,
         min_turn_ms: float = 50,
         max_turn_ms: float = 20_000,
     ) -> int:
@@ -109,6 +109,10 @@ class TotalClock:
         usable = max(0.0, self.remaining_ms(side) - self.safety_ms)
         if usable <= 0:
             return 0
+        # Keep the original 90 s reserve at 15+0. Scale down as the
+        # balance shrinks so short games can still use their whole clock.
+        if reserve_ms is None:
+            reserve_ms = min(90_000, usable * 0.10)
         protected = min(max(0.0, reserve_ms), usable)
         spendable = max(0.0, usable - protected)
         if spendable <= 0:
