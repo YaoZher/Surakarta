@@ -111,3 +111,26 @@ class RoomLifecycleTests(unittest.TestCase):
         self.assertEqual(self.session.state["result"]["reason"], "idle_timeout")
         self.assertIsNone(self.game.recorder)
         self.assertFalse(list(self.folder.iterdir()))
+
+    def ready(self):
+        self.session.perform({"action": "ready"})
+        self.assertTrue(self.peer.send("ready"))
+        self.wait_for(lambda: self.session.state["status"] == self.peer_state["status"] == "playing")
+
+    def test_room_cleanup_preserves_result_and_export_without_reconnect(self):
+        self.pair(finished_seconds=0.15)
+        self.ready()
+        self.assertTrue(self.peer.send("resign"))
+        self.wait_for(lambda: self.session.finished)
+        revision = self.game.recorder.revision
+        self.wait_for(lambda: not self.session.client.connected)
+        self.session.poll()
+        self.session.open()
+        self.assertEqual(self.session.panel.status, "finished")
+        self.assertIn("黑方获胜", self.session.panel.message)
+        self.assertFalse(self.session.panel._enabled("reconnect"))
+        with patch.object(self.session.client, "reconnect") as reconnect:
+            self.session.perform({"action": "reconnect"})
+            reconnect.assert_not_called()
+        self.assertEqual(self.game.recorder.revision, revision)
+        self.assertTrue(self.game.export_record().is_file())

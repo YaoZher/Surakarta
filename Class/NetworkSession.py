@@ -104,6 +104,10 @@ class NetworkSession:
         return self.starting or self.client is not None
 
     @property
+    def finished(self):
+        return self.state is not None and self.state["status"] == "finished"
+
+    @property
     def record_settings(self):
         return {"mode": self.mode, "room": self.client.room if self.client else "",
                 "rules": "surakarta-room-v1", "move_clock": "unlimited"}
@@ -115,7 +119,9 @@ class NetworkSession:
     def _panel_session(self):
         client = self.client
         status = self.connection_status
-        if client is not None and client.connected and self.state is not None:
+        if self.finished:
+            status = "finished"
+        elif client is not None and client.connected and self.state is not None:
             status = self.state["status"]
         self.panel.set_session(
             room=client.room if client else "", color=client.color if client else "",
@@ -175,6 +181,8 @@ class NetworkSession:
             self.shutdown()
             Globals.reset()
             self.game.__init__()
+        elif self.finished:
+            return
         elif command == "reconnect" and self.client:
             self.pending_move = False
             if self.client.reconnect():
@@ -272,6 +280,10 @@ class NetworkSession:
         if not self.client:
             return
         for event in self.client.poll():
+            # Once the result is saved, a peer departure or server cleanup
+            # must not overwrite it, save it again or invite a reconnect.
+            if self.finished:
+                break
             if (not self.client.token and self.state is None and
                     (event.get("type") == "error" or
                      event.get("type") == "connection" and event.get("status") in ("error", "disconnected"))):
