@@ -16,7 +16,9 @@ from Class.Assembly.ChessManual import ChessManual
 from Class.Assembly.MyMenu import MyMenu
 from Class.Assembly.UserPanel import UserPanel
 from Class.Element.SettingsPanel import SettingsPanel
-from Class.NetworkSession import NetworkSession
+from Class.NetworkSession import NetworkSession, REASONS
+from engine.board import Color as Side
+from engine.zobrist import hash_board
 
 chess = None
 RECORDS_DIR = Path(__file__).resolve().parents[1] / "棋谱"
@@ -58,6 +60,9 @@ class GameManage:
         self.recorder = None
         self.record_error = ""
         self._record_finished = False
+        self._positions = []
+        self._hashes = []
+        self._no_capture_plies = 0
         self.network = NetworkSession(self)
         #
         # Globals.update_game_start(False)
@@ -87,16 +92,32 @@ class GameManage:
     def updateAIDiagnostics(self):
         self.user_panel.updateAIDiagnostics(self.screen, self.chess_board.last_ai)
 
+    def _local_board(self):
+        adapter = self.chess_board.ai_black if Globals.is_black else self.chess_board.ai_red
+        return adapter.to_engine_board(self.chess_board)
+
+    def _track_position(self):
+        board = self._local_board()
+        if self._positions:
+            previous = self._positions[-1]
+            captured = (board.count(Side.BLACK) != previous.count(Side.BLACK) or
+                        board.count(Side.RED) != previous.count(Side.RED))
+            self._no_capture_plies = 0 if captured else self._no_capture_plies + 1
+        self._positions.append(board)
+        self._hashes.append(hash_board(board))
+        for ai in (self.chess_board.ai_black, self.chess_board.ai_red):
+            ai.sync_game_history(board, self._hashes, self._no_capture_plies)
+        return board
+
     def _finish_move(self):
-        """Codex review of Gemini audit: end a material win before switching turns."""
         self.chess_manual.addRecord(self.screen, Globals.step_record)
-        if Globals.red == 0 or Globals.black == 0:
-            self.game_over()
-        else:
-            self.updateUserPanel()
+        self.updateUserPanel()
+        if not self._finish_if_terminal(self._track_position()):
             self._save_record("move")
 
     def _start_recording(self):
+        # The game history must survive even if writing the record fails.
+        self._track_position()
         try:
             metadata = load_match_info(MATCH_INFO_PATH)
             rows = self.chess_board.ai_black.to_engine_board(self.chess_board).to_rows()
@@ -135,11 +156,19 @@ class GameManage:
             self.user_panel.updateState(self.screen, "导出失败，请检查权限")
             return None
 
-    def _finish_if_terminal(self):
-        if Globals.red == 0 or Globals.black == 0:
-            self.game_over()
+    def _finish_if_terminal(self, board=None):
+        if self._record_finished:
             return True
-        return False
+        board = board or self._local_board()
+        limit = self.chess_board.ai_black.no_capture_limit
+        result = board.outcome(occurrences=self._positions.count(board),
+                               no_capture_plies=self._no_capture_plies, no_capture_limit=limit)
+        if result is None:
+            return False
+        winner = {Side.BLACK: "黑方获胜", Side.RED: "红方获胜", None: "和棋"}[result.winner]
+        reason = REASONS.get(result.reason, f"连续{limit}手未吃子")
+        self.game_over(result=f"# {winner}（{reason}）")
+        return True
 
     def _play_ai_turn(self):
         """Advance at most one AI turn, independently of mouse activity."""
