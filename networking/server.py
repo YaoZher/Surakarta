@@ -374,8 +374,10 @@ class RoomService:
                 player.disconnected_at = time.monotonic()
                 self.bindings.pop(socket, None)
                 self._changed(room)
-                await self._send(socket, self.snapshot(room))
+                # A LAN host can stop the entire service as soon as it sees
+                # this acknowledgement. Send the opponent's result first.
                 await self._broadcast(room)
+                await self._send(socket, self.snapshot(room))
                 await socket.close(code=1000, reason="Left room")
                 return
             if kind not in {"ready", "move", "resign"}:
