@@ -39,6 +39,16 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(result.depth, 1)
         self.assertFalse(result.timed_out)
 
+    def test_fallback_saves_last_piece_instead_of_taking_poisoned_capture(self):
+        board = BoardState.from_rows(
+            ["......", "......", "R.R.R.", ".R..RR", ".....B", "......"], Color.BLACK)
+        searcher = Searcher()
+        with patch.object(searcher, "_root_search", side_effect=SearchTimeout):
+            result = searcher.search(board)
+        self.assertTrue(board.legal_captures())
+        self.assertEqual(result.move.uci(), "4,5-5,5")
+        self.assertFalse(board.apply(result.move).legal_captures())
+
     def test_cancellation_stops_before_searching_children(self):
         searcher = Searcher(cancelled=lambda: True)
         result = searcher.search(BoardState.initial())

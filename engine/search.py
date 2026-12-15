@@ -228,6 +228,12 @@ class Searcher:
         ordered = self._order_moves(board, legal_moves, None, depth=1, recent_moves=limits.recent_moves,
                                     opening_bonuses=self._root_opening_bonuses)
         best_move = ordered[0]
+        if board.count(board.side_to_move) == 1:
+            # A capture can lose the last man on the very next reply.
+            # Keep the first safe fallback if the first iteration times out.
+            best_move = next(
+                (move for move in ordered if not board.apply(move).legal_captures()), best_move,
+            )
         best_score = -INF
         completed_depth = 0
         timed_out = False
