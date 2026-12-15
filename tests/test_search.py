@@ -6,6 +6,12 @@ from engine.search import Searcher, SearchTimeout
 
 
 class SearchTests(unittest.TestCase):
+    def test_cancellation_stops_before_searching_children(self):
+        searcher = Searcher(cancelled=lambda: True)
+        result = searcher.search(BoardState.initial())
+        self.assertTrue(result.timed_out)
+        self.assertEqual((result.depth, result.nodes), (0, 0))
+
     def test_timeout_before_first_iteration_keeps_depth_zero(self):
         board = BoardState.initial()
         searcher = Searcher()

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from itertools import islice
 
@@ -172,6 +173,7 @@ class Searcher:
     # Optional root sorting only; default off until independent validation.
     paper_opening_ordering: bool = field(default_factory=lambda:
         os.getenv("SURAKARTA_PAPER_OPENING_ORDERING", "0") == "1")
+    cancelled: Callable[[], bool] | None = None
     _tt_context_key: int = field(default=0, init=False, repr=False)
     _root_opening_bonuses: dict[Move, int] = field(default_factory=dict, init=False, repr=False)
 
@@ -810,9 +812,8 @@ class Searcher:
             self.stats.tt_replacements += 1
         self.table[key] = entry
 
-    @staticmethod
-    def _check_time(deadline: float) -> None:
-        if time.perf_counter() >= deadline:
+    def _check_time(self, deadline: float) -> None:
+        if time.perf_counter() >= deadline or (self.cancelled is not None and self.cancelled()):
             raise SearchTimeout
 
 
