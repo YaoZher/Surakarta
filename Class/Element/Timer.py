@@ -42,9 +42,8 @@ class Timer:
             self._refresh_text(screen)
 
     def _refresh_text(self, screen):
-        seconds = self.miliseconds // 1000
-        minutes = seconds // 60
-        self.textbox.updateContent(screen, f"用时：{minutes % 60:02d}:{seconds % 60:02d}")
+        minutes, seconds = divmod(self.miliseconds // 1000, 60)
+        self.textbox.updateContent(screen, f"用时：{minutes:02d}:{seconds:02d}")
 
     def stop(self):
         '''
@@ -79,4 +78,4 @@ class Timer:
         '''
 
         self.__init__(self.textbox)  # 重新初始化
-        self.draw_text(screen)  # 重新绘制
+        self._refresh_text(screen)
