@@ -135,12 +135,17 @@ class GameManage:
             self.user_panel.updateState(self.screen, "导出失败，请检查权限")
             return None
 
-    def _play_ai_turn(self):
-        """Codex-assisted: advance the UI only after an actual AI move."""
-        if self.network.active or not Globals.game_start or Globals.game_stop:
-            return False
+    def _finish_if_terminal(self):
         if Globals.red == 0 or Globals.black == 0:
             self.game_over()
+            return True
+        return False
+
+    def _play_ai_turn(self):
+        """Advance at most one AI turn, independently of mouse activity."""
+        if self.network.active or not Globals.game_start or Globals.game_stop or not self.isAIStep():
+            return False
+        if self._finish_if_terminal():
             return False
         previous_step = Globals.step
         ai = self.chess_board.ai_move(self.screen)
@@ -264,17 +269,6 @@ class GameManage:
                                 Globals.update_chosen_chess(None)  # 更新被选中的棋子
                                 Globals.update_chosen_chess_index(None)  # 更新被选中的棋子坐标
 
-                    # 如果黑方AI启用，且轮到黑方行棋
-                    if self.chess_board.ai_black.is_start and Globals.is_black:
-                        # self.chess_board.ai_black.getChessLosc(self.chess_board)
-                        self._play_ai_turn()
-
-                    # 如果红方AI启用，且轮到红方行棋
-                    elif self.chess_board.ai_red.is_start and not Globals.is_black:
-                        # self.chess_board.ai_red.getChessLosc(self.chess_board)
-                        self._play_ai_turn()
-
-
                 # 鼠标在用户面板内点击
                 elif self.user_panel.rect.collidepoint(event.pos):
                     control_button_index = self.user_panel.mouseClick(event.pos)  # 控制面板按钮索引
@@ -384,6 +378,13 @@ class GameManage:
             return self.chess_board.ai_black.is_start
         return self.chess_board.ai_red.is_start
 
+    def _tick_local_game(self):
+        if not Globals.game_start or self.network.active or self.settings_panel.visible or Globals.game_stop:
+            return
+        self.user_panel.runTimer(self.screen, Globals.is_black)
+        if self.isAIStep():
+            self._play_ai_turn()
+
     #运行
     def run(self):
         '''
@@ -394,19 +395,7 @@ class GameManage:
         while True:
             self.network.poll()
             self.check_event()
-            if Globals.game_start and not self.network.active and not self.settings_panel.visible:
-                if not Globals.game_stop:
-                    if Globals.is_black:
-                        self.user_panel.runTimer(self.screen,1)
-                    else:
-                        self.user_panel.runTimer(self.screen, 0)
-                if Globals.red == 0 or Globals.black == 0:
-                    self.game_over()
-                    Globals.update_game_start(False)
-                if self.chess_board.ai_black.is_start and self.isAIStep() and Globals.step == 0:
-                    pygame.time.delay(50)
-                    self._play_ai_turn()
-
+            self._tick_local_game()
             self.network.draw()
             pygame.display.update()  # 刷新显示
             frame_clock.tick(60)

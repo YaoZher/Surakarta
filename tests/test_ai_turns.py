@@ -1,6 +1,8 @@
 """Offline AI turn scheduling and search diagnostics."""
 import io
 import os
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -48,6 +50,11 @@ class SearchAdapterTests(unittest.TestCase):
 class LocalAITurnTests(unittest.TestCase):
     def setUp(self):
         Globals.reset()
+        records = tempfile.TemporaryDirectory()
+        self.addCleanup(records.cleanup)
+        record_patch = patch("Class.GameManager.RECORDS_DIR", Path(records.name))
+        record_patch.start()
+        self.addCleanup(record_patch.stop)
         self.game = GameManage()
 
     def tearDown(self):
@@ -58,6 +65,33 @@ class LocalAITurnTests(unittest.TestCase):
     def click(self, button):
         pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=button.rect.center))
         self.game.check_event()
+
+    def start_match(self, *, red_ai=True):
+        board = self.game.chess_board
+        board._animate_move = lambda *args: None
+        for ai in (board.ai_black, board.ai_red):
+            ai.max_depth = 1
+            ai.time_ms = 50
+        self.click(self.game.user_panel.control_up.buttons[1])
+        if red_ai:
+            self.click(self.game.user_panel.control_down.buttons[1])
+        self.click(self.game.menu.buttons[0])
+
+    def test_two_ais_keep_playing_without_clicks(self):
+        self.start_match()
+        for step in range(1, 5):
+            self.game._tick_local_game()
+            self.assertEqual(Globals.step, step)
+            self.assertEqual(Globals.is_black, step % 2 == 0)
+            moves = [entry for entry in self.game.chess_manual.record if entry.startswith(("B", "R"))]
+            self.assertEqual(len(moves), step)
+
+    def test_ai_stops_at_human_turn(self):
+        self.start_match(red_ai=False)
+        self.game._tick_local_game()
+        self.game._tick_local_game()
+        self.assertEqual(Globals.step, 1)
+        self.assertFalse(Globals.is_black)
 
     def test_selecting_ai_works_with_limited_console_encoding(self):
         with io.TextIOWrapper(io.BytesIO(), encoding="cp1252", errors="strict") as console:
