@@ -13,7 +13,7 @@
   "paper_opening_ordering": true,
   "paper_position_blend": 50,
   "competition_mode": "manual_screen_share",
-  "rules_sha256": "af76cac780de60eec0f94a49c652e16ad7159ebc2bd78e7c889d2c1101aeac2e",
+  "rules_sha256": "d05b10b1cd711a360712999d1a8025652d57308b7f3e4f3cdc0fadaf9b15601e",
   "search_sha256": "6bc8d0e400749fc8df6dd5857a248a5653de25991569f05d1b2fe616bab55135",
   "strategy_sha256": "b30b5489574b566725fceff9f1781495776f649c01637807a53d8ce7e069a770",
   "referee_timing_rule": "not_confirmed"

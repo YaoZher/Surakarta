@@ -83,30 +83,28 @@ CAPTURE_TARGETS: dict[Coord, tuple[Coord, ...]] = {
 }
 
 
-# Codex-assisted performance candidate: reuse the exact existing geometry.
-# A route can visit a coordinate more than once, so deduplicate blockers
-# before converting their bits; arithmetic addition must never carry bits.
-CAPTURE_PATH_MASKS: dict[tuple[Coord, Coord], tuple[int, ...]] = {
-    key: tuple(sum(1 << (row * 6 + col) for row, col in set(blockers))
-               for blockers in paths)
-    for key, paths in CAPTURE_PATHS.items()
-}
+# Each route stops at its first occupied square. A pre-arc blocker stops
+# the ray too, but cannot be captured. The start becomes vacant in transit.
+def _build_rays():
+    rays = {}
+    for loop in CAPTURE_LOOPS:
+        for index, start in enumerate(loop):
+            if not in_bounds(start):
+                continue
+            for step in (-1, 1):
+                arc = False
+                ray = []
+                for distance in range(1, len(loop)):
+                    end = loop[(index + step * distance) % len(loop)]
+                    if not in_bounds(end):
+                        arc = True
+                    elif end != start:
+                        ray.append((*end, Move(start, end, True) if arc else None))
+                rays.setdefault(start, []).append(tuple(ray))
+    return tuple((*start, tuple(rays[start])) for start in sorted(rays))
 
 
-def _occupied_mask(cells: tuple[tuple[Color, ...], ...]) -> int:
-    occupied = 0
-    for row, values in enumerate(cells):
-        for col, piece in enumerate(values):
-            if piece != Color.EMPTY:
-                occupied |= 1 << (row * 6 + col)
-    return occupied
-
-
-def _has_clear_capture_path(occupied: int, start: Coord, end: Coord) -> bool:
-    for blockers in CAPTURE_PATH_MASKS.get((start, end), ()):
-        if not occupied & blockers:
-            return True
-    return False
+_CAPTURE_RAYS = _build_rays()
 
 
 def generate_legal_moves(board: BoardState, color: Color) -> list[Move]:
@@ -127,22 +125,21 @@ def _cached_legal_moves(
     This is especially important because evaluation asks for both sides'
     legal moves at most leaves of the search tree.
     """
-    board = BoardState(cells, side_to_move=color)
-    occupied = _occupied_mask(cells)
+    captures = iter(_cached_legal_captures(cells, color))
+    capture = next(captures, None)
     moves: list[Move] = []
-    enemy = opponent(color)
     for row in range(6):
         for col in range(6):
-            start = (row, col)
-            if board.at(start) != color:
+            if cells[row][col] != color:
                 continue
+            start = (row, col)
             for d_row, d_col in QUIET_DIRECTIONS:
                 end = (row + d_row, col + d_col)
-                if in_bounds(end) and board.at(end) == Color.EMPTY:
-                    moves.append(Move(start, end, is_capture=False))
-            for end in CAPTURE_TARGETS.get(start, ()):
-                if board.at(end) == enemy and _has_clear_capture_path(occupied, start, end):
-                    moves.append(Move(start, end, is_capture=True))
+                if in_bounds(end) and cells[end[0]][end[1]] == Color.EMPTY:
+                    moves.append(Move(start, end))
+            while capture and capture.start == start:
+                moves.append(capture)
+                capture = next(captures, None)
     return tuple(moves)
 
 
@@ -158,19 +155,20 @@ def generate_legal_captures(board: BoardState, color: Color) -> list[Move]:
 
 @lru_cache(maxsize=RULE_CACHE_SIZE)
 def _cached_legal_captures(cells: tuple[tuple[Color, ...], ...], color: Color) -> tuple[Move, ...]:
-    board = BoardState(cells, side_to_move=color)
-    occupied = _occupied_mask(cells)
     enemy = opponent(color)
-    moves: list[Move] = []
-    for row in range(6):
-        for col in range(6):
-            start = (row, col)
-            if board.at(start) != color:
-                continue
-            for end in CAPTURE_TARGETS.get(start, ()):
-                if board.at(end) == enemy and _has_clear_capture_path(occupied, start, end):
-                    moves.append(Move(start, end, is_capture=True))
-    return tuple(moves)
+    found = {}
+    for row, col, rays in _CAPTURE_RAYS:
+        if cells[row][col] != color:
+            continue
+        for ray in rays:
+            for r, c, move in ray:
+                piece = cells[r][c]
+                if piece:
+                    if piece == enemy and move is not None:
+                        # Crossings can reach the same target via several arcs.
+                        found[move.start, move.end] = move
+                    break
+    return tuple(found[key] for key in sorted(found))
 
 
 def capture_cache_info():
