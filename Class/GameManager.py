@@ -1,5 +1,4 @@
 import sys
-import time
 from pathlib import Path
 
 # 导入pygame库
@@ -8,6 +7,7 @@ from pygame import Color, freetype
 from pygame.locals import QUIT, KEYDOWN, MOUSEBUTTONDOWN, MOUSEMOTION  # 导入常用关键字常量
 
 from Class import Theme, I18n
+from Class.AISearchTask import AISearchTask
 from Class.Globals import Globals
 from Class.Settings import AISettings
 from Class.MatchRecord import GameRecorder, load_match_info
@@ -32,7 +32,9 @@ class GameManage:
             初始化游戏
         '''
         if getattr(self, "network", None) is not None:
+            self._cancel_ai_turn()
             self.network.shutdown()
+        self._ai_task = None
         pygame.init()  # 初始化pygame
         pygame.freetype.init()  # 初始化自由字体模块
 
@@ -170,24 +172,53 @@ class GameManage:
         self.game_over(result=f"# {winner}（{reason}）")
         return True
 
+    def _cancel_ai_turn(self):
+        task = self._ai_task
+        if task is not None and not task.cancelled.is_set():
+            task.cancelled.set()
+            ai = self.chess_board.ai_black if task.board.side_to_move == Side.BLACK else self.chess_board.ai_red
+            ai.stop_clock()
+
     def _play_ai_turn(self):
-        """Advance at most one AI turn, independently of mouse activity."""
+        """Start or poll one search. Only the UI thread may apply the result."""
         if self.network.active or not Globals.game_start or Globals.game_stop or not self.isAIStep():
+            self._cancel_ai_turn()
             return False
-        if self._finish_if_terminal():
-            return False
-        previous_step = Globals.step
-        ai = self.chess_board.ai_move(self.screen)
+
+        ai = self.chess_board.ai_black if Globals.is_black else self.chess_board.ai_red
+        task = self._ai_task
+        if task is None:
+            board = self._local_board()
+            if self._finish_if_terminal(board):
+                return False
+            limits = ai.begin_turn(board)
+            if limits is not None:
+                self._ai_task = AISearchTask(ai.searcher, board, limits, Globals.step)
+                self._ai_task.start()
+                return False
+        else:
+            # A paused task must exit before a new search can reuse its caches.
+            if task.is_alive():
+                return False
+            if task.step != Globals.step or task.board != self._local_board():
+                self._cancel_ai_turn()
+            self._ai_task = None
+            if task.cancelled.is_set():
+                return False
+            start, end = ai.finish_turn(task.board, task.result, self.chess_board)
+            if start is not None and end is not None:
+                self.chess_board.apply_ai_move(self.screen, ai, start, end)
+                self.updateAIDiagnostics()
+                self._finish_move()
+                return True
+
+        self.chess_board.last_ai = ai
         self.updateAIDiagnostics()
-        if ai is not None and getattr(ai, "time_forfeit", False):
+        if ai.time_forfeit:
             winner = "红方" if Globals.is_black else "黑方"
             loser = "黑方" if Globals.is_black else "红方"
             self.game_over(result=f"# {winner}获胜（{loser}超时）")
-            return False
-        if Globals.step == previous_step:
-            return False
-        self._finish_move()
-        return True
+        return False
 
     def _draw_scene(self):
         """Redraw the stable scene before repainting a modal overlay."""
@@ -229,6 +260,7 @@ class GameManage:
                 continue
             # 如果鼠标点击右上角关闭按钮，则关闭，退出程序
             if event.type == QUIT:
+                self._cancel_ai_turn()
                 if not self.network.active:
                     self._save_record("exit")
                 self.network.shutdown()
@@ -313,6 +345,7 @@ class GameManage:
                         self.chess_board.startAI(1)  # 启用黑方人机
                     # “暂停”（上）按钮
                     elif control_button_index == 2:
+                        self._cancel_ai_turn()
                         self.user_panel.stopTimer(1)  # 暂停黑方计时器
                         Globals.update_game_stop(True)  # 置game_stop为真
                     # ”继续“（上）按钮
@@ -329,6 +362,7 @@ class GameManage:
                         self.chess_board.startAI(0)  # 启用红方人机
                     # “暂停”（下）按钮
                     elif control_button_index == 6:
+                        self._cancel_ai_turn()
                         self.user_panel.stopTimer(0)  # 暂停红方计时器
                         Globals.update_game_stop(True)  # 置game_stop为真
                     # ”继续“（下）按钮
@@ -365,6 +399,7 @@ class GameManage:
 
                     # ”退出“按钮
                     elif menu_button_index == 3:
+                        self._cancel_ai_turn()
                         self._save_record("exit")
                         self.network.shutdown()
                         pygame.quit()
@@ -381,6 +416,7 @@ class GameManage:
 
     def game_over(self, *, result=None):
         """Finish a material win or an explicitly adjudicated AI forfeit."""
+        self._cancel_ai_turn()
         if result is None:
             if Globals.black == 0:
                 result = "# 红方获胜"
@@ -410,10 +446,10 @@ class GameManage:
 
     def _tick_local_game(self):
         if not Globals.game_start or self.network.active or self.settings_panel.visible or Globals.game_stop:
+            self._cancel_ai_turn()
             return
         self.user_panel.runTimer(self.screen, Globals.is_black)
-        if self.isAIStep():
-            self._play_ai_turn()
+        self._play_ai_turn()
 
     #运行
     def run(self):

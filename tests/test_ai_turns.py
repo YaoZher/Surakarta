@@ -3,6 +3,8 @@ import io
 import os
 from pathlib import Path
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -74,6 +76,9 @@ class LocalAITurnTests(unittest.TestCase):
         self.game = GameManage()
 
     def tearDown(self):
+        self.game._cancel_ai_turn()
+        if self.game._ai_task:
+            self.game._ai_task.join(timeout=2)
         self.game.network.shutdown()
         pygame.quit()
         Globals.reset()
@@ -93,21 +98,120 @@ class LocalAITurnTests(unittest.TestCase):
             self.click(self.game.user_panel.control_down.buttons[1])
         self.click(self.game.menu.buttons[0])
 
+    def wait_for_move(self):
+        before = Globals.step
+        timeout = time.monotonic() + 5
+        while Globals.step == before and time.monotonic() < timeout:
+            self.game._tick_local_game()
+            time.sleep(0.005)
+        self.assertEqual(Globals.step, before + 1)
+
     def test_two_ais_keep_playing_without_clicks(self):
         self.start_match()
         for step in range(1, 5):
-            self.game._tick_local_game()
+            self.wait_for_move()
             self.assertEqual(Globals.step, step)
             self.assertEqual(Globals.is_black, step % 2 == 0)
             moves = [entry for entry in self.game.chess_manual.record if entry.startswith(("B", "R"))]
             self.assertEqual(len(moves), step)
+            for ai in (self.game.chess_board.ai_black, self.game.chess_board.ai_red):
+                self.assertEqual(ai._history, self.game._hashes)
+            self.assertEqual(len(self.game._hashes), step + 1)
 
     def test_ai_stops_at_human_turn(self):
         self.start_match(red_ai=False)
-        self.game._tick_local_game()
+        self.wait_for_move()
         self.game._tick_local_game()
         self.assertEqual(Globals.step, 1)
         self.assertFalse(Globals.is_black)
+
+    def test_pause_cancels_background_search_and_resume_applies_one_move(self):
+        self.start_match()
+        ai = self.game.chess_board.ai_black
+        started = threading.Event()
+        touched = []
+
+        def wait_for_pause(board, limits):
+            touched.append(threading.get_ident())
+            started.set()
+            timeout = time.monotonic() + 2
+            while not ai.searcher.cancelled() and time.monotonic() < timeout:
+                time.sleep(0.002)
+            return SearchResult(board.legal_moves()[0], 0, 1, 1, 1, True)
+
+        with patch.object(ai.searcher, "search", side_effect=wait_for_pause):
+            self.game._tick_local_game()
+            self.assertTrue(started.wait(timeout=1))
+            task = self.game._ai_task
+            self.assertNotEqual(touched[0], threading.get_ident())
+            self.click(self.game.user_panel.control_up.buttons[2])
+            task.join(timeout=3)
+            self.assertFalse(task.is_alive())
+            self.assertTrue(task.cancelled.is_set())
+            self.assertTrue(Globals.game_stop)
+            self.game._tick_local_game()
+            self.assertEqual(Globals.step, 0)
+            self.assertEqual(ai._move_count, 0)
+            self.assertEqual(len(ai._history), 1)
+        self.click(self.game.user_panel.control_up.buttons[3])
+        with patch.object(self.game.chess_board, "_animate_move",
+                          side_effect=lambda *_: touched.append(threading.get_ident())):
+            self.wait_for_move()
+        self.assertEqual(touched[1:], [threading.get_ident()])
+        self.assertEqual(ai._move_count, 1)
+        self.assertEqual(len(ai._history), 2)
+
+    def test_restart_discards_completed_but_unapplied_result(self):
+        self.start_match()
+        self.game._tick_local_game()
+        task = self.game._ai_task
+        task.join(timeout=2)
+        self.assertFalse(task.is_alive())
+        self.assertIsNotNone(task.result)
+        self.click(self.game.menu.buttons[1])
+        self.assertTrue(task.cancelled.is_set())
+        self.assertIsNone(self.game._ai_task)
+        self.assertFalse(Globals.game_start)
+        self.assertEqual(Globals.step, 0)
+        self.assertEqual(self.game._hashes, [])
+
+    def test_stale_result_does_not_overwrite_a_changed_board(self):
+        self.start_match()
+        self.game._tick_local_game()
+        task = self.game._ai_task
+        task.join(timeout=2)
+        board = self.game.chess_board
+        board.chess_locs[2][2].color = pygame.Color("white")
+        changed = self.game._local_board()
+        self.game._tick_local_game()
+        self.assertTrue(task.cancelled.is_set())
+        self.assertEqual(self.game._local_board(), changed)
+        self.assertEqual(Globals.step, 0)
+
+    def test_window_close_cancels_pending_move(self):
+        self.start_match()
+        self.game._tick_local_game()
+        task = self.game._ai_task
+        pygame.event.post(pygame.event.Event(pygame.QUIT))
+        with self.assertRaises(SystemExit):
+            self.game.check_event()
+        self.assertTrue(task.cancelled.is_set())
+        self.assertEqual(Globals.step, 0)
+
+    def test_late_search_result_cannot_change_position_after_timeout(self):
+        self.start_match()
+        ai = self.game.chess_board.ai_black
+        now = [0.0]
+        ai.clock = TotalClock(initial_ms=500, now=lambda: now[0])
+        self.game._tick_local_game()
+        self.game._ai_task.join(timeout=2)
+        now[0] += 1
+        self.game._tick_local_game()
+        self.assertTrue(ai.time_forfeit)
+        self.assertFalse(Globals.game_start)
+        self.assertEqual(Globals.step, 0)
+        self.assertEqual(len(ai._history), 1)
+        self.assertIn("超时", self.game.chess_manual.record[-1])
 
     def test_window_close_delegates_network_result_to_shutdown(self):
         pygame.event.post(pygame.event.Event(pygame.QUIT))
