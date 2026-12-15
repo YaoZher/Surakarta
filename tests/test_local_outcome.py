@@ -65,5 +65,7 @@ class LocalOutcomeTests(unittest.TestCase):
     def test_quiet_ply_limit(self):
         self.game._no_capture_plies = 79
         self.assertTrue(self.board.moveChess(self.game.screen, (2, 3), (2, 4)))
-        self.game._finish_move()
+        with patch.object(self.game.user_panel, "startTimer") as start:
+            self.game._finish_move()
+            start.assert_not_called()
         self.assert_finished("# 和棋（连续80手未吃子）")

@@ -70,26 +70,10 @@ class GameManage:
         # Globals.update_game_start(False)
 
     def updateUserPanel(self):
-        '''
-            更新用户面板
-        '''
-
-        # 落子前为黑方走子
-        if Globals.is_black:
-            self.user_panel.updateState(self.screen, '红方正在思考…')  # 更新状态
-            self.user_panel.stopTimer(1)  # 黑方计时器暂停
-
-            self.user_panel.activate(self.screen, 0)  # 红方控制面板激活
-            self.user_panel.startTimer(self.screen, 0)  # 红方计时器继续
-        # 落子前为红方走子
-        else:
-            self.user_panel.updateState(self.screen, '黑方正在思考…')  # 更新状态
-            self.user_panel.stopTimer(0)  # 红方计时器暂停
-
-            self.user_panel.activate(self.screen, 1)  # 黑方控制面板激活
-            self.user_panel.startTimer(self.screen, 1)  # 黑方计时器继续
-
-        Globals.update_is_black(not Globals.is_black)  # 更新落子方
+        side = Globals.is_black
+        self.user_panel.updateState(self.screen, "黑方正在思考…" if side else "红方正在思考…")
+        self.user_panel.activate(self.screen, side)
+        self.user_panel.startTimer(self.screen, side)
 
     def updateAIDiagnostics(self):
         self.user_panel.updateAIDiagnostics(self.screen, self.chess_board.last_ai)
@@ -112,9 +96,11 @@ class GameManage:
         return board
 
     def _finish_move(self):
+        self.user_panel.stopTimer(Globals.is_black)
         self.chess_manual.addRecord(self.screen, Globals.step_record)
-        self.updateUserPanel()
+        Globals.update_is_black(not Globals.is_black)
         if not self._finish_if_terminal(self._track_position()):
+            self.updateUserPanel()
             self._save_record("move")
 
     def _start_recording(self):
