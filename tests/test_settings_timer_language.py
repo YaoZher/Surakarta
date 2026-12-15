@@ -1,12 +1,14 @@
 """Regression tests for the local game settings, timer and window."""
 import os
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 
+import pygame
+from Class import I18n
 from Class.Element.Timer import Timer
 from Class.Settings import AISettings
 
@@ -37,3 +39,17 @@ class SettingsTests(unittest.TestCase):
         payload = {"depth": None, "time_ms": "500", "total_time_ms": "invalid"}
         self.assertEqual(AISettings.from_dict(payload), AISettings(time_ms=500))
         self.assertEqual(AISettings.from_dict(None), AISettings())
+
+
+class StartupTests(unittest.TestCase):
+    def test_entry_point_preserves_arabic_caption(self):
+        with patch.dict(os.environ):
+            import main
+
+        self.addCleanup(I18n.set_language, I18n.language())
+        self.addCleanup(pygame.quit)
+        I18n.set_language("ar")
+        with patch.object(main.GameManage, "run", autospec=True) as run:
+            main.main()
+            self.addCleanup(run.call_args.args[0].network.shutdown)
+            self.assertEqual(pygame.display.get_caption()[0], "سوراكارتا")
