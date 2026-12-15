@@ -1,0 +1,47 @@
+"""Offline matches must use the referee's rules regardless of search version."""
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock
+
+from engine import Move
+from tools import ai_match
+
+
+class OfflineMatchTests(unittest.TestCase):
+    def test_all_openings_swap_colours_and_count_caps_separately(self):
+        options = SimpleNamespace(opponent=ai_match.CURRENT, profile="paper_2022",
+                                  opponent_profile="baseline", openings=len(ai_match.OPENINGS),
+                                  depth=1, time_ms=5, max_plies=2)
+        report = ai_match.run(options)
+        self.assertEqual(report["current_results"]["unresolved"], 2 * options.openings)
+        for i, opening in enumerate(ai_match.OPENINGS):
+            games = report["games"][2*i:2*i+2]
+            self.assertEqual([g["black"] for g in games], ["current", "opponent"])
+            for game in games:
+                self.assertEqual(game["opening"], opening)
+                self.assertEqual(len(game["moves"]), 2)
+                for metric in ("elapsed_ms", "nodes", "depth"):
+                    self.assertGreaterEqual(game["moves"][0][metric], 0)
+
+    def test_opening_counts_toward_threefold(self):
+        opening = ("A2A3", "A5A4", "A3A2", "A4A5") * 2
+        game = ai_match.play({}, "current", opening, SimpleNamespace(max_plies=1))
+        self.assertEqual((game["result"], game["reason"]), ("draw", "threefold_repetition"))
+
+    def test_search_gets_prior_positions_and_quiet_count_since_capture(self):
+        with ai_match.load_engine(ai_match.CURRENT, "test") as package:
+            player = ai_match.Player(package, "paper_2022")
+            player.searcher.search = Mock(wraps=player.searcher.search)
+            ai_match.play({"current": player}, "current", ai_match.OPENINGS[2],
+                          SimpleNamespace(depth=1, time_ms=10, max_plies=1))
+            board, limits = player.searcher.search.call_args.args
+            self.assertEqual(board.ply, 6)
+            self.assertEqual(len(limits.full_history), 6)
+            self.assertEqual(limits.no_capture_plies, 2)
+            self.assertEqual(limits.move_count, 4)
+
+    def test_illegal_search_move_aborts_instead_of_being_scored(self):
+        player = Mock()
+        player.choose.return_value = Move((0, 0), (2, 2)), {}
+        with self.assertRaisesRegex(ValueError, "illegal move .*current at ply 1"):
+            ai_match.play({"current": player}, "current", (), SimpleNamespace(max_plies=1))

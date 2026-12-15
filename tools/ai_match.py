@@ -1,0 +1,178 @@
+"""Offline paired matches. Example: python -B tools/ai_match.py --opponent ../old/engine
+
+Openings use A-F for columns and 1-6 for rows from the top. The referee is
+always the current checkout. Each trusted engine runs in-process under its
+own package name with fresh caches per game. Time limits are soft; use a
+generous budget at low depth for repeatability on machines of different speed.
+"""
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+from contextlib import contextmanager
+from hashlib import sha256
+from importlib import import_module, util
+import json
+from pathlib import Path
+import sys
+from time import perf_counter
+
+ROOT = Path(__file__).resolve().parents[1]
+if __name__ == "__main__":
+    sys.path.insert(0, str(ROOT))
+from engine import BoardState, Color, Move
+
+OPENINGS = ((), ("A2B3", "C5D4"), ("D2C3", "E5D4", "C3C4", "C6C4", "E2E3", "E6E5"))
+CURRENT = ROOT / "engine"
+
+
+@contextmanager
+def load_engine(path: Path, role: str):
+    """Keep relative imports, move caches and hash tables separate."""
+    name = f"_surakarta_match_{role}"
+    spec = util.spec_from_file_location(name, path / "__init__.py")
+    package = util.module_from_spec(spec)
+    sys.modules[name] = package
+    try:
+        spec.loader.exec_module(package)
+        import_module(name + ".search")
+        yield package
+    finally:
+        for key in tuple(sys.modules):
+            if key == name or key.startswith(name + "."):
+                del sys.modules[key]
+
+
+def notation(move: Move) -> str:
+    return "".join(f"{chr(65 + col)}{row + 1}" for row, col in (move.start, move.end))
+
+
+class Player:
+    def __init__(self, package, profile):
+        self.package = package
+        self.board = package.BoardState.initial()
+        self.history = []
+        self.searcher = package.search.Searcher(
+            eval_weights=package.eval_config.get_eval_weights(profile),
+            paper_opening_ordering=True, defensive_extension_limit=0,
+            reply_capture_penalty_scale=1.0,
+        )
+
+    def advance(self, move):
+        self.history.append(self.package.zobrist.hash_board(self.board))
+        self.board = self.board.apply(self.package.Move(move.start, move.end, move.is_capture))
+
+    def choose(self, options, quiet):
+        limits = self.package.search.SearchLimits(
+            max_depth=options.depth, time_ms=options.time_ms, move_count=self.board.ply // 2 + 1,
+            full_history=tuple(self.history), recent_hashes=tuple(self.history[-8:]),
+            no_capture_plies=quiet, no_capture_limit=80,
+        )
+        start = perf_counter()
+        result = self.searcher.search(self.board, limits)
+        elapsed = (perf_counter() - start) * 1000
+        return result.move, {
+            "elapsed_ms": round(elapsed, 3), "depth": self.searcher.stats.completed_depth,
+            "nodes": result.nodes, "timed_out": result.timed_out,
+        }
+
+
+def play(players, black, opening, options):
+    roles = {Color.BLACK: black, Color.RED: "opponent" if black == "current" else "current"}
+    board = BoardState.initial()
+    counts = Counter({(board.cells, board.side_to_move): 1})
+    quiet = 0
+    moves = []
+    game = {"black": black, "red": roles[Color.RED], "opening": opening, "moves": moves}
+    while len(moves) < options.max_plies:
+        legal = board.legal_moves()
+        if board.ply < len(opening):
+            token = opening[board.ply]
+            move = next((m for m in legal if notation(m) == token), None)
+            if move is None:
+                raise ValueError(f"illegal opening move {token} at ply {board.ply + 1}")
+        else:
+            role = roles[board.side_to_move]
+            raw, metrics = players[role].choose(options, quiet)
+            move = Move(raw.start, raw.end, raw.is_capture) if raw is not None else None
+            if move not in legal:
+                raise ValueError(f"illegal move {raw!r} by {role} at ply {board.ply + 1} "
+                                 f"(black={black}, opening={opening})")
+            moves.append({"player": role, "move": notation(move), **metrics})
+
+        for player in players.values():
+            player.advance(move)
+        board = board.apply(move)
+        quiet = 0 if move.is_capture else quiet + 1
+        key = board.cells, board.side_to_move
+        counts[key] += 1
+        outcome = board.outcome(occurrences=counts[key], no_capture_plies=quiet)
+        if outcome is not None:
+            result = {None: "draw", "current": "win", "opponent": "loss"}[roles.get(outcome.winner)]
+            return {**game, "result": result, "reason": outcome.reason}
+    return {**game, "result": "unresolved", "reason": "ply_limit"}
+
+
+def engine_hash(path):
+    digest = sha256()
+    for file in sorted(path.glob("*.py")):
+        digest.update(file.name.encode("utf-8") + b"\0" + file.read_bytes() + b"\0")
+    return digest.hexdigest()
+
+
+def run(options):
+    games = []
+    for opening in OPENINGS[:options.openings]:
+        for black in ("current", "opponent"):
+            with load_engine(CURRENT, "current") as a, load_engine(options.opponent, "opponent") as b:
+                players = {"current": Player(a, options.profile),
+                           "opponent": Player(b, options.opponent_profile)}
+                games.append(play(players, black, opening, options))
+
+    results = Counter(game["result"] for game in games)
+    report = {
+        "depth": options.depth, "time_ms": options.time_ms, "max_plies": options.max_plies,
+        "current_results": {key: results[key] for key in ("win", "draw", "loss", "unresolved")},
+        "games": games,
+    }
+    for role, path, profile in (("current", CURRENT, options.profile),
+                                ("opponent", options.opponent, options.opponent_profile)):
+        samples = [m for game in games for m in game["moves"] if m["player"] == role]
+        total = len(samples)
+        report[role] = {
+            "profile": profile, "engine_sha256": engine_hash(path),
+            "search_sha256": sha256((path / "search.py").read_bytes()).hexdigest(),
+            "moves": total, "nodes": sum(m["nodes"] for m in samples),
+            "timeouts": sum(m["timed_out"] for m in samples),
+            "mean_depth": round(sum(m["depth"] for m in samples) / total, 3) if total else None,
+            "mean_ms": round(sum(m["elapsed_ms"] for m in samples) / total, 3) if total else None,
+        }
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--opponent", type=Path, default=CURRENT, help="trusted engine package directory")
+    parser.add_argument("--profile", default="paper_2022")
+    parser.add_argument("--opponent-profile", help="default: same as --profile")
+    parser.add_argument("--depth", type=int, default=2, help="base depth, before engine endgame bonuses")
+    parser.add_argument("--time-ms", type=int, default=50, help="budget per search")
+    parser.add_argument("--max-plies", type=int, default=120, help="AI moves per game after opening")
+    parser.add_argument("--openings", type=int, choices=range(1, len(OPENINGS) + 1), default=len(OPENINGS))
+    parser.add_argument("--output", type=Path, help="UTF-8 JSON file, defaults to stdout")
+    options = parser.parse_args()
+    if min(options.depth, options.time_ms, options.max_plies) < 1:
+        parser.error("depth, time-ms and max-plies must be positive")
+    options.opponent_profile = options.opponent_profile or options.profile
+    try:
+        report = run(options)
+        if options.output:
+            options.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+            del report["games"]
+    except (ValueError, OSError) as error:
+        parser.exit(1, json.dumps({"error": str(error)}) + "\n")
+    print(json.dumps(report, indent=2))
+
+
+if __name__ == "__main__":
+    main()
