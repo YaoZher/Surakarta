@@ -2,15 +2,15 @@
 
 基于 Python 和 Pygame 的苏拉卡尔塔棋程序，支持人机对战、同机双人、游戏内置局域网房间，以及通过独立服务端进行在线 PvP。联网首版使用昵称和房间码，无需账号。
 
-联网功能版本：`2026-10-26-network-preview`，包括双方准备、服务器走法校验、断线续接和棋谱导出。
+应用版本 `2026-12-15-bilingual-preview` 支持中文和阿拉伯语。联网对局支持双方准备、服务器走法校验、断线续接和棋谱导出。
 
-当前版本：`2026-10-24-paper-S5-candidate`。这是**论文策略试验候选版**，版本状态为 `experimental_not_promoted`，尚未通过正式比赛预算的棋力确认。版本信息与核心引擎文件校验值见 [VERSION.json](VERSION.json)。
+策略版本 `2026-10-24-paper-S5-candidate` 是**论文策略试验候选版**，版本状态为 `experimental_not_promoted`，尚未通过正式比赛预算的棋力确认。版本信息与核心引擎文件校验值见 [VERSION.json](VERSION.json)。
 
 ## 安装与启动
 
 ### 中文与阿拉伯语界面
 
-本地扩展版新增中阿切换。点击右侧 `العربية` / `中文` 按钮，或按 **F2**；设置和联网面板打开时也可按 F2。语言偏好单独保存于 `output/language.json`，切换不重开棋局、不改变AI参数、计时、网络连接或棋谱数据。
+点击右侧 `العربية` / `中文` 按钮，或按 **F2** 即可切换语言。设置和联网面板打开时也可按 F2。语言偏好单独保存于 `output/language.json`，切换不重开棋局、不改变AI参数、计时、网络连接或棋谱数据。
 
 阿语覆盖主菜单、双方控制面板、状态与计时、AI设置、联网建房/加入/房间面板和连接提示。文字使用字形连接与双向排版，设置及联网表单按RTL调整；棋盘坐标、房间码、IP/URL及导出的原始棋谱保持原顺序。阿语昵称按Unicode保存，文本字段可使用复制粘贴及系统输入法。
 
@@ -18,7 +18,7 @@ Windows 可双击 `run_game_ar.bat` 以阿语启动。也可设置环境变量 `
 
 新增依赖 `arabic-reshaper==3.0.1`、`python-bidi==0.6.12`，更新后先重新安装 `requirements.txt`。附带 [Noto Sans Arabic](https://github.com/google/fonts/tree/main/ofl/notosansarabic) 字体和其OFL许可。连接字形与双向算法的用法参考 [Arabic Reshaper](https://pypi.org/project/arabic-reshaper/) 和 [python-bidi](https://pypi.org/project/python-bidi/)。
 
-翻译字典为 `Class/locales/ar.json`，入口为 `Class/I18n.py`；显示层翻译不修改服务器协议。此版新增9项界面回归用例，涵盖字体、切换、RTL控件、昵称及对局状态保存；母语术语润色与实际设备输入法验收可由Nasr继续进行。
+翻译字典为 `Class/locales/ar.json`，入口为 `Class/I18n.py`。显示层翻译不修改服务器协议。界面回归用例涵盖字体、切换、RTL 控件、昵称及对局状态保存。`Arabic_UI_manifest.json` 记录双语功能首次发布时的测试及校验值。当前验证步骤见[阿语版使用说明](阿语版使用说明.md)。
 
 需要 Python 3.10 或以上；依赖见 `requirements.txt`，包括Pygame、WebSocket和阿语排版库。推荐使用 Python 3.12；Windows 提供启动脚本，其他桌面系统可从项目根目录运行 Python 入口。旧版用户也需重新安装下面的依赖。
 
