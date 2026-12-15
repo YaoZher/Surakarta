@@ -18,6 +18,15 @@ QUIET_DIRECTIONS: tuple[Coord, ...] = (
 )
 
 
+_NEIGHBORS = {}
+for _r in range(6):
+    for _c in range(6):
+        _NEIGHBORS[_r, _c] = tuple(
+            Move((_r, _c), (_r + dr, _c + dc)) for dr, dc in QUIET_DIRECTIONS
+            if 0 <= _r + dr < 6 and 0 <= _c + dc < 6
+        )
+
+
 INNER_LOOP: tuple[Coord, ...] = (
     (0, 1), (1, 1), (2, 1), (3, 1), (4, 1), (5, 1),
     (6, 0), (5, -1),
@@ -128,18 +137,15 @@ def _cached_legal_moves(
     captures = iter(_cached_legal_captures(cells, color))
     capture = next(captures, None)
     moves: list[Move] = []
-    for row in range(6):
-        for col in range(6):
-            if cells[row][col] != color:
-                continue
-            start = (row, col)
-            for d_row, d_col in QUIET_DIRECTIONS:
-                end = (row + d_row, col + d_col)
-                if in_bounds(end) and cells[end[0]][end[1]] == Color.EMPTY:
-                    moves.append(Move(start, end))
-            while capture and capture.start == start:
-                moves.append(capture)
-                capture = next(captures, None)
+    for start, neighbors in _NEIGHBORS.items():
+        if cells[start[0]][start[1]] != color:
+            continue
+        for move in neighbors:
+            if not cells[move.end[0]][move.end[1]]:
+                moves.append(move)
+        while capture and capture.start == start:
+            moves.append(capture)
+            capture = next(captures, None)
     return tuple(moves)
 
 
