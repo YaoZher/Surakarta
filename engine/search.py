@@ -67,6 +67,7 @@ HISTORY_MIN_ABS = 10
 class SearchLimits:
     max_depth: int = 4
     time_ms: int = 1_000
+    # Kept for older callers. Only full_history counts toward a draw.
     recent_hashes: tuple[int, ...] = ()
     recent_moves: tuple[Move, ...] = ()
     no_capture_plies: int = 0
@@ -184,7 +185,6 @@ class Searcher:
         # key below adds the capped no-capture counter.
         self._tt_context_key = hash((
             limits.full_history,
-            frozenset(limits.recent_hashes),
             limits.no_capture_limit,
             self.eval_weights,
             self.max_quiescence_depth,
@@ -263,7 +263,7 @@ class Searcher:
                 break
 
         if completed_depth == 0:
-            best_score = self._evaluate(board, limits.no_capture_plies, limits.recent_hashes)
+            best_score = self._evaluate(board, limits.no_capture_plies)
 
         elapsed = (time.perf_counter() - start_time) * 1000.0
         return SearchResult(
@@ -341,6 +341,7 @@ class Searcher:
         board: BoardState,
         no_capture_plies: int,
         path_history: tuple[int, ...] = (),
+        board_hash: int | None = None,
     ) -> int:
         """Build a TT key for all state that can affect a returned score.
 
@@ -350,7 +351,8 @@ class Searcher:
         keeps the small public helper/tests backward compatible.
         """
         no_capture_count = max(no_capture_plies, 0)
-        return hash((hash_board(board), no_capture_count, self._tt_context_key, path_history))
+        return hash((hash_board(board) if board_hash is None else board_hash, no_capture_count,
+                     self._tt_context_key, path_history))
 
     def _root_search(
         self,
@@ -367,7 +369,6 @@ class Searcher:
         tt_move = self.table.get(key).best_move if key in self.table else None
         alpha_original = alpha
 
-        recent_hashes = set(limits.recent_hashes)
         path_history = (hash_board(board),)
         searched = 0
         for move in self._order_moves(
@@ -385,20 +386,20 @@ class Searcher:
             if searched == 0:
                 score = -self._negamax(
                     child, depth - 1, -beta, -alpha, 1, deadline,
-                    child_no_capture, recent_hashes, path_history,
+                    child_no_capture, path_history,
                     limits,
                 )
             else:
                 self.stats.pvs_searches += 1
                 score = -self._negamax(
                     child, depth - 1, -alpha - 1, -alpha, 1, deadline,
-                    child_no_capture, recent_hashes, path_history,
+                    child_no_capture, path_history,
                     limits,
                 )
                 if alpha < score < beta:
                     score = -self._negamax(
                         child, depth - 1, -beta, -score, 1, deadline,
-                        child_no_capture, recent_hashes, path_history,
+                        child_no_capture, path_history,
                         limits,
                     )
             if score > best_score:
@@ -436,7 +437,6 @@ class Searcher:
         ply: int,
         deadline: float,
         no_capture_plies: int,
-        recent_hashes: set[int],
         path_history: tuple[int, ...],
         limits: SearchLimits,
     ) -> int:
@@ -453,11 +453,11 @@ class Searcher:
 
         if depth <= 0:
             return self._quiescence(
-                board, alpha, beta, ply, deadline, 0, no_capture_plies, recent_hashes,
+                board, alpha, beta, ply, deadline, 0, no_capture_plies,
                 limits.no_capture_limit, limits.full_history + path_history,
             )
 
-        key = self._tt_key(board, no_capture_plies, path_history)
+        key = self._tt_key(board, no_capture_plies, path_history, board_hash)
         entry = self.table.get(key)
         self.stats.tt_probes += 1
         alpha_original = alpha
@@ -486,20 +486,20 @@ class Searcher:
             if searched == 0:
                 score = -self._negamax(
                     child, depth - 1, -beta, -alpha, ply + 1, deadline,
-                    child_no_capture, recent_hashes, path_history + (board_hash,),
+                    child_no_capture, path_history + (board_hash,),
                     limits,
                 )
             else:
                 self.stats.pvs_searches += 1
                 score = -self._negamax(
                     child, depth - 1, -alpha - 1, -alpha, ply + 1, deadline,
-                    child_no_capture, recent_hashes, path_history + (board_hash,),
+                    child_no_capture, path_history + (board_hash,),
                     limits,
                 )
                 if alpha < score < beta:
                     score = -self._negamax(
                         child, depth - 1, -beta, -score, ply + 1, deadline,
-                        child_no_capture, recent_hashes, path_history + (board_hash,),
+                        child_no_capture, path_history + (board_hash,),
                         limits,
                     )
             if score > best_score:
@@ -536,7 +536,6 @@ class Searcher:
         deadline: float,
         qdepth: int,
         no_capture_plies: int,
-        recent_hashes: set[int],
         no_capture_limit: int = 80,
         history: tuple[int, ...] = (),
     ) -> int:
@@ -558,10 +557,7 @@ class Searcher:
         ):
             return -WIN_SCORE + ply + 2
 
-        enemy_captures = board.legal_captures(opponent(board.side_to_move))
-        under_threat = bool(enemy_captures)
-
-        stand_pat = self._evaluate(board, no_capture_plies, recent_hashes)
+        stand_pat = self._evaluate(board, no_capture_plies)
 
         # ── Module‑1.1: threatened‑piece check ──
         # A capture threat is not a compulsory check. Keep the existing
@@ -574,7 +570,10 @@ class Searcher:
 
         captures = board.legal_captures()
         tactical_moves = list(captures)
-        if under_threat and not captures and self.defensive_extension_limit > 0:
+        if not captures and self.defensive_extension_limit > 0:
+            enemy_captures = board.legal_captures(opponent(board.side_to_move))
+            if not enemy_captures:
+                return alpha
             defensive_moves = self._defensive_extension_moves(
                 board,
                 enemy_captures,
@@ -590,7 +589,6 @@ class Searcher:
                 child, -beta, -alpha, ply + 1, deadline,
                 qdepth + 1,
                 0 if move.is_capture else no_capture_plies + 1,
-                recent_hashes,
                 no_capture_limit,
                 () if move.is_capture else history + (hash_board(board),),
             )
@@ -783,13 +781,11 @@ class Searcher:
         self,
         board: BoardState,
         no_capture_plies: int,
-        recent_hashes: tuple[int, ...] | set[int],
     ) -> int:
         my_moves = board.legal_moves()
         enemy_moves = board.legal_moves(opponent(board.side_to_move))
         return evaluate(
             board,
-            repeated=hash_board(board) in recent_hashes,
             no_capture_plies=no_capture_plies,
             my_moves=my_moves,
             enemy_moves=enemy_moves,
