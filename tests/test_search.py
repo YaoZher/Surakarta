@@ -1,11 +1,11 @@
 import unittest
 from unittest.mock import patch
 
-from engine.board import BoardState
+from engine.board import BoardState, Color
+from engine.evaluate import WIN_SCORE
 from engine.eval_config import get_eval_weights
-from engine.search import SearchLimits
+from engine.search import Searcher, SearchLimits, SearchTimeout
 from engine.zobrist import hash_board
-from engine.search import Searcher, SearchTimeout
 
 
 class SearchTests(unittest.TestCase):
@@ -30,6 +30,14 @@ class SearchTests(unittest.TestCase):
             self.assertEqual(result.score, 0)
             self.assertEqual(result.move.uci(), "1,0-0,1")
             self.assertEqual(history.count(hash_board(board.apply(result.move))), 2)
+
+    def test_quiet_lockout_wins_even_when_a_draw_is_one_move_away(self):
+        board = BoardState.from_rows(["RB....", "B.B..."] + ["......"] * 4, Color.BLACK)
+        result = Searcher().search(board, SearchLimits(time_ms=1, no_capture_plies=79))
+        self.assertEqual(result.move.uci(), "1,2-1,1")
+        self.assertEqual(result.score, WIN_SCORE - 1)
+        self.assertEqual(result.depth, 1)
+        self.assertFalse(result.timed_out)
 
     def test_cancellation_stops_before_searching_children(self):
         searcher = Searcher(cancelled=lambda: True)

@@ -213,6 +213,15 @@ class Searcher:
             return SearchResult(None, terminal, 0, 0, 0.0, False)
 
         legal_moves = board.legal_moves()
+        # A mate in one cannot be improved on, even with a larger budget.
+        # Include quiet moves that seal the opponent's final escape.
+        for index, move in enumerate(legal_moves, 1):
+            if board.apply(move).winner() == board.side_to_move:
+                self.stats.nodes = index
+                self.stats.completed_depth = 1
+                elapsed = (time.perf_counter() - start_time) * 1000.0
+                return SearchResult(move, WIN_SCORE - 1, 1, self.stats.nodes, elapsed, False)
+
         self._root_opening_bonuses = (opening_order_bonuses(
             board, legal_moves, own_move_count=limits.move_count,
         ) if self.paper_opening_ordering else {})
