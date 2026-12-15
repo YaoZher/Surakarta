@@ -4,7 +4,7 @@
 
 应用版本 `2026-12-15-bilingual-preview` 支持中文和阿拉伯语。联网对局支持双方准备、服务器走法校验、断线续接和棋谱导出。
 
-策略版本 `2026-10-24-paper-S5-candidate` 是**论文策略试验候选版**，版本状态为 `experimental_not_promoted`，尚未通过正式比赛预算的棋力确认。版本信息与核心引擎文件校验值见 [VERSION.json](VERSION.json)。
+策略版本 `2026-12-15-paper-S6-candidate` 是**论文策略试验候选版**，版本状态为 `experimental_not_promoted`，尚未通过正式比赛预算的棋力确认。版本信息与核心引擎文件校验值见 [VERSION.json](VERSION.json)。
 
 ## 安装与启动
 
@@ -108,7 +108,7 @@ python -m server --host 0.0.0.0 --port 8765
 | 每方 AI 总思考时长 | 15 分钟 | 关闭，或 1–120 分钟 |
 | 估值方案 | `paper_2022` | `baseline`、`candidate_016`、`solid`、`paper_2022` |
 
-启用总思考时长时，实际单步预算还受剩余时间分配约束，可能低于设置的单步上限。总思考时长只扣除 AI 搜索时间。
+启用总思考时长后，AI 在计时安全余量之外预留可用余额的 10%，最多预留 90 秒。其余时间根据预计剩余回合数分配，单步仍受设置上限约束。
 
 `run_game.bat` 显式设置深度、时间、估值和策略环境变量。桌面界面初始化时，会用 `output/ui_settings.json` 中的设置配置 AI，因此界面参数应在“设置”中调整；仅修改启动脚本里的深度、时间或估值不一定改变最终界面参数。删除设置文件后，当前代码回退到 `baseline` 估值。
 
@@ -120,6 +120,19 @@ $env:SURAKARTA_PAPER_OPENING_ORDERING = "0"
 ```
 
 此时直接运行 `main.py`；`run_game.bat` 会把该变量重新设为 `1`。切换界面估值方案不会自动关闭开局排序。
+
+### 离线换色评测
+
+S6 保留原有估值方案，搜索时优先检查立即获胜的吃子或封锁。仅剩一枚棋子时，静态搜索会检查每条退路能否逃脱或立即判和。计时耗尽且首层尚未完成时，兜底走法优先保住最后一子。
+
+在仓库根目录执行以下命令。第一条使用当前引擎自对弈。第二条读取另一个本地版本的引擎包，请把路径换成可信且接口兼容的 `engine` 目录。
+
+```sh
+python -B tools/ai_match.py --depth 5 --time-ms 100 --output output/selfplay.json
+python -B tools/ai_match.py --opponent ../old/engine --depth 5 --time-ms 250 --max-plies 160 --output output/comparison.json
+```
+
+三组固定开局分别交换先后手，当前版本负责裁定。输出按当前引擎视角统计胜、和、负、未决，并保留逐手耗时、完成深度和节点数。达到手数上限记为未决。单步为软预算，`timed_out` 表示搜索在完成目标深度前停止，不计作对局超时判负。短时对局易受机器负载影响，评估棋力时需要更多独立开局与正式比赛时限。
 
 ## 项目结构
 
