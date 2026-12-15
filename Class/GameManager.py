@@ -228,8 +228,9 @@ class GameManage:
                 self.toggle_language()
                 continue
             # 如果鼠标点击右上角关闭按钮，则关闭，退出程序
-            if event.type is QUIT:
-                self._save_record("exit")
+            if event.type == QUIT:
+                if not self.network.active:
+                    self._save_record("exit")
                 self.network.shutdown()
                 pygame.quit()
                 sys.exit()

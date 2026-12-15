@@ -93,6 +93,15 @@ class LocalAITurnTests(unittest.TestCase):
         self.assertEqual(Globals.step, 1)
         self.assertFalse(Globals.is_black)
 
+    def test_window_close_delegates_network_result_to_shutdown(self):
+        pygame.event.post(pygame.event.Event(pygame.QUIT))
+        with patch.object(self.game, "network") as session, patch.object(self.game, "_save_record") as save:
+            session.active = True
+            with self.assertRaises(SystemExit):
+                self.game.check_event()
+            session.shutdown.assert_called_once_with()
+            save.assert_not_called()
+
     def test_selecting_ai_works_with_limited_console_encoding(self):
         with io.TextIOWrapper(io.BytesIO(), encoding="cp1252", errors="strict") as console:
             with patch("sys.stdout", console):
