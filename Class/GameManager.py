@@ -163,7 +163,7 @@ class GameManage:
         if task is not None and not task.cancelled.is_set():
             task.cancelled.set()
             ai = self.chess_board.ai_black if task.board.side_to_move == Side.BLACK else self.chess_board.ai_red
-            ai.stop_clock()
+            ai.stop_clock(task.finished_at)
 
     def _play_ai_turn(self):
         """Start or poll one search. Only the UI thread may apply the result."""
@@ -179,7 +179,8 @@ class GameManage:
                 return False
             limits = ai.begin_turn(board)
             if limits is not None:
-                self._ai_task = AISearchTask(ai.searcher, board, limits, Globals.step)
+                now = ai.clock.now if ai.clock else time.perf_counter
+                self._ai_task = AISearchTask(ai.searcher, board, limits, Globals.step, now)
                 self._ai_task.start()
                 return False
         else:
@@ -191,7 +192,8 @@ class GameManage:
             self._ai_task = None
             if task.cancelled.is_set():
                 return False
-            start, end = ai.finish_turn(task.board, task.result, self.chess_board)
+            start, end = ai.finish_turn(task.board, task.result, self.chess_board,
+                                        finished_at=task.finished_at)
             if start is not None and end is not None:
                 self.chess_board.apply_ai_move(self.screen, ai, start, end)
                 self.updateAIDiagnostics()

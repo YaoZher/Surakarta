@@ -69,12 +69,13 @@ class TotalClock:
         self._turn_started_at = self.now()
         return True
 
-    def stop_turn(self, side: Color) -> float:
+    def stop_turn(self, side: Color, *, finished_at: float | None = None) -> float:
         """Stop ``side``'s clock and return elapsed milliseconds for the turn."""
         self._require_player(side)
         if self._active_side != side or self._turn_started_at is None:
             raise RuntimeError("attempted to stop a clock that is not active")
-        elapsed = max(0.0, (self.now() - self._turn_started_at) * 1000.0)
+        end = self.now() if finished_at is None else finished_at
+        elapsed = max(0.0, (end - self._turn_started_at) * 1000.0)
         self._remaining[side] -= elapsed
         self._elapsed[side] += elapsed
         self._active_side = None

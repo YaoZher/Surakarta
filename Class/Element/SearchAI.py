@@ -135,13 +135,13 @@ class SearchAI:
             move_count=self._move_count + 1,
         )
 
-    def stop_clock(self):
+    def stop_clock(self, finished_at=None):
         if self.clock is not None:
-            self.clock.stop_turn(self.engine_color)
+            self.clock.stop_turn(self.engine_color, finished_at=finished_at)
 
-    def finish_turn(self, board: BoardState, result: SearchResult | Exception, chess_board):
+    def finish_turn(self, board: BoardState, result: SearchResult | Exception, chess_board, *, finished_at=None):
         """Validate the worker result before updating game history or touching pieces."""
-        self.stop_clock()
+        self.stop_clock(finished_at)
         legal_moves = board.legal_moves()
         if isinstance(result, Exception):
             self.last_result = self._fallback_result(legal_moves[0])

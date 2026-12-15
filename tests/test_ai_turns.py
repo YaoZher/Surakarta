@@ -198,14 +198,35 @@ class LocalAITurnTests(unittest.TestCase):
         self.assertTrue(task.cancelled.is_set())
         self.assertEqual(Globals.step, 0)
 
-    def test_late_search_result_cannot_change_position_after_timeout(self):
+    def test_ui_redraw_after_search_does_not_charge_ai_clock(self):
         self.start_match()
         ai = self.game.chess_board.ai_black
         now = [0.0]
         ai.clock = TotalClock(initial_ms=500, now=lambda: now[0])
         self.game._tick_local_game()
         self.game._ai_task.join(timeout=2)
+        self.assertFalse(self.game._ai_task.is_alive())
         now[0] += 1
+        self.game._tick_local_game()
+        self.assertFalse(ai.time_forfeit)
+        self.assertEqual(ai.clock.remaining_ms(ai.engine_color), 500)
+        self.assertEqual(Globals.step, 1)
+
+    def test_late_search_result_cannot_change_position_after_timeout(self):
+        self.start_match()
+        ai = self.game.chess_board.ai_black
+        now = [0.0]
+        ai.clock = TotalClock(initial_ms=500, now=lambda: now[0])
+        original = ai.searcher.search
+
+        def slow_search(board, limits):
+            result = original(board, limits)
+            now[0] += 1
+            return result
+
+        with patch.object(ai.searcher, "search", side_effect=slow_search):
+            self.game._tick_local_game()
+            self.game._ai_task.join(timeout=2)
         self.game._tick_local_game()
         self.assertTrue(ai.time_forfeit)
         self.assertFalse(Globals.game_start)
