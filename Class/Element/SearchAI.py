@@ -5,6 +5,7 @@ from Class.Settings import MAX_TOTAL_CLOCK_MS
 
 from engine import BoardState, Color, TotalClock
 from engine.eval_config import get_eval_weights
+from engine.evaluate import terminal_score
 from engine.opening_book import OpeningBook
 from engine.search import SearchLimits, SearchResult, Searcher
 from engine.zobrist import hash_board
@@ -104,12 +105,15 @@ class SearchAI:
         self.last_error = ""
         self.used_fallback = False
         self.time_forfeit = False
-        if not board.legal_moves():
-            self.last_result = SearchResult(None, 0, 0, 0, 0.0, False)
-            return None
-
         self._sync_observed_position(board)
         full_history = tuple(self._history[:-1])
+        score = terminal_score(
+            board, occurrences=1 + full_history.count(self._history[-1]),
+            no_capture_plies=self._no_capture_plies, no_capture_limit=self.no_capture_limit,
+        )
+        if score is not None:
+            self.last_result = SearchResult(None, score, 0, 0, 0.0, False)
+            return None
         recent_hashes = tuple(full_history[-8:])
 
         budget_ms = self.time_ms

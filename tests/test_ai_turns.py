@@ -24,6 +24,16 @@ from engine.zobrist import hash_board
 
 
 class SearchAdapterTests(unittest.TestCase):
+    def test_direct_adapter_cannot_play_past_a_draw(self):
+        ai = SearchAI("black")
+        board = BoardState.initial()
+        ai.sync_game_history(board, [hash_board(board)] * 3, 8)
+        self.assertIsNone(ai.begin_turn(board))
+        self.assertIsNone(ai.last_result.move)
+        self.assertFalse(ai.used_fallback)
+        self.assertEqual(ai.last_result.score, 0)
+        self.assertEqual(ai._move_count, 0)
+
     def test_stop_search_charges_elapsed_time_without_recording_a_move(self):
         ai = SearchAI("black")
         now = [1.0]
