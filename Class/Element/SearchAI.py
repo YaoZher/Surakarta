@@ -1,4 +1,5 @@
 import os
+from dataclasses import replace
 from pathlib import Path
 from Class.Settings import MAX_TOTAL_CLOCK_MS
 
@@ -240,19 +241,7 @@ class SearchAI:
     def _fallback_result(move, source: SearchResult | None = None) -> SearchResult:
         if source is None:
             return SearchResult(move, 0, 0, 0, 0.0, False)
-        return SearchResult(
-            move,
-            source.score,
-            source.depth,
-            source.nodes,
-            source.elapsed_ms,
-            source.timed_out,
-            source.tt_hits,
-            source.cutoffs,
-            source.aspiration_windows,
-            source.aspiration_researches,
-            source.pvs_searches,
-        )
+        return replace(source, move=move)
 
     @staticmethod
     def _env_int(name: str, default: int, minimum: int, maximum: int) -> int:
