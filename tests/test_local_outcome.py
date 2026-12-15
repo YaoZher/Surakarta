@@ -1,3 +1,5 @@
+from dataclasses import replace
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -68,6 +70,15 @@ class LocalOutcomeTests(unittest.TestCase):
         with patch.object(last, "draw", wraps=last.draw) as redraw:
             self.game._draw_scene()
             redraw.assert_called_once_with(self.game.screen)
+
+    def test_export_after_settings_change_keeps_original_match_settings(self):
+        self.game.game_over(result="# 黑方获胜")
+        settings = self.game.ai_settings.to_dict()
+        self.game.ai_settings = replace(self.game.ai_settings, depth=7 if settings["depth"] != 7 else 3)
+        path = self.game.export_record().with_suffix(".json")
+        record = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(record["current_settings"], settings)
+        self.assertEqual(record["initial_settings"], settings)
 
     def test_quiet_ply_limit(self):
         self.game._no_capture_plies = 79

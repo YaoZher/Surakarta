@@ -124,7 +124,7 @@ class GameManage:
             result = any(line.startswith("#") for line in self.chess_manual.record)
             status = "finished" if result else "ended_without_result" if self._record_finished else "interrupted" if operation in {"exit", "restart"} else "in_progress"
             return self.recorder.save(records=self.chess_manual.record, board_rows=rows, status=status,
-                                      operation=operation, settings=(self.network.record_settings if self.network.state is not None else self.ai_settings.to_dict()), elapsed_ms={
+                                      operation=operation, settings=self.recorder.settings, elapsed_ms={
                                           "black": self.user_panel.control_up.timer.miliseconds,
                                           "red": self.user_panel.control_down.timer.miliseconds})
         except (OSError, ValueError) as error:
