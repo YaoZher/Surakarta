@@ -102,4 +102,3 @@ class Globals:
         '''
 
         cls.step += 1
-        print('now step:', cls.step)

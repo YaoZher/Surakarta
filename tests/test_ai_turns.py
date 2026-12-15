@@ -1,7 +1,18 @@
 """Offline AI turn scheduling and search diagnostics."""
+import io
+import os
 import unittest
+from unittest.mock import patch
+
+os.environ["SDL_VIDEODRIVER"] = "dummy"
+os.environ["SDL_AUDIODRIVER"] = "dummy"
+os.environ["PYGAME_HIDE_SUPPORT_PROMPT"] = "1"
+
+import pygame
 
 from Class.Element.SearchAI import SearchAI
+from Class.GameManager import GameManage
+from Class.Globals import Globals
 from engine.board import BoardState
 from engine.search import SearchResult
 
@@ -20,3 +31,26 @@ class SearchAdapterTests(unittest.TestCase):
         self.assertEqual(fallback.aspiration_windows, 4)
         self.assertEqual(fallback.aspiration_researches, 2)
         self.assertEqual(fallback.pvs_searches, 56)
+
+
+class LocalAITurnTests(unittest.TestCase):
+    def setUp(self):
+        Globals.reset()
+        self.game = GameManage()
+
+    def tearDown(self):
+        self.game.network.shutdown()
+        pygame.quit()
+        Globals.reset()
+
+    def click(self, button):
+        pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=button.rect.center))
+        self.game.check_event()
+
+    def test_selecting_ai_works_with_limited_console_encoding(self):
+        with io.TextIOWrapper(io.BytesIO(), encoding="cp1252", errors="strict") as console:
+            with patch("sys.stdout", console):
+                self.click(self.game.user_panel.control_up.buttons[1])
+                self.click(self.game.user_panel.control_down.buttons[1])
+        self.assertTrue(self.game.chess_board.ai_black.is_start)
+        self.assertTrue(self.game.chess_board.ai_red.is_start)

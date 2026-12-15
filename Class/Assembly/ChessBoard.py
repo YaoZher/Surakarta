@@ -481,12 +481,8 @@ class ChessBoard:
                         if can_eat:
                             self.eat_methods.append(loop[:index2 + 1])
 
-            # 吃法列表不为空代表成功吃子，输出打印吃法轨迹并返回真
+            # 吃法列表不为空代表成功吃子
             if self.eat_methods:
-                for i in self.eat_methods:
-                    for j in i:
-                        print(j.pos)
-                    print("-------------------")
                 self.eat_methods = []  # 重置吃法列表
                 if chess1.color == Color('red'):
                     Globals.update_black()
@@ -633,14 +629,9 @@ class ChessBoard:
                     if can_eat:
                         self.eat_methods.append(loop[:index2 + 1])
 
-        # 吃法列表不为空代表成功吃子，输出打印吃法轨迹并返回真
+        # 吃法列表不为空代表成功吃子
         if self.eat_methods:
-            for i in self.eat_methods:
-                for j in i:
-                    print(j.pos)
-                print("-------------------")
             self.eat_methods = []  # 重置吃法列表
-            print("可以吃子")
             return True
         return False
 

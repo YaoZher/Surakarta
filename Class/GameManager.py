@@ -224,8 +224,6 @@ class GameManage:
                     continue
             # 如果鼠标点击
             if event.type == MOUSEBUTTONDOWN:
-                print("mouse clicked")
-
                 # 游戏开始并且游戏未暂停并且鼠标在棋盘范围内点击
                 if Globals.game_start and not Globals.game_stop and self.chess_board.rect.collidepoint(event.pos):
                     # 人类行棋
@@ -247,7 +245,6 @@ class GameManage:
                             self.chess_board.set_selected_position(chess_index)
                             self.chess_board.draw(self.screen)
                             self.chess_board.drawChess(self.screen)
-                            print("choose chess", chess.pos)
                         # 当前没选中棋子并且有被选中的棋子（有选中的棋子才有移动/吃子的意义）
                         elif Globals.chosen_chess:
                             Globals.chosen_chess.unclicked(self.screen)
@@ -256,7 +253,6 @@ class GameManage:
                             # loc_index有值
                             if loc_index:
                                 self.chess_board.clear_selection()
-                                print("choose loc", loc_index)
 
                                 # 移动棋子成功
                                 if self.chess_board.moveChess(self.screen, Globals.chosen_chess_index, loc_index):
@@ -291,7 +287,6 @@ class GameManage:
                     elif control_button_index == 1:
                         self.user_panel.updateName(self.screen, '人机', 1)  # 更新黑方姓名
                         self.chess_board.startAI(1)  # 启用黑方人机
-                        print('启用黑方人机')
                     # “暂停”（上）按钮
                     elif control_button_index == 2:
                         self.user_panel.stopTimer(1)  # 暂停黑方计时器
@@ -308,7 +303,6 @@ class GameManage:
                     elif control_button_index == 5:
                         self.user_panel.updateName(self.screen, '人机', 0)  # 更新红方姓名
                         self.chess_board.startAI(0)  # 启用红方人机
-                        print('启用红方人机')
                     # “暂停”（下）按钮
                     elif control_button_index == 6:
                         self.user_panel.stopTimer(0)  # 暂停红方计时器
@@ -357,7 +351,6 @@ class GameManage:
 
             # 鼠标移动
             if event.type == MOUSEMOTION:
-                # print(event.pos)
                 self.user_panel.mouseOver_Leave(self.screen, event.pos)  # 控制面板按钮响应
                 self.menu.mouseOver_Leave(self.screen, event.pos)  # 菜单按钮响应
                 # self.chess_board.mouseOver_Leave(self.screen, event.pos)
@@ -412,9 +405,6 @@ class GameManage:
                     Globals.update_game_start(False)
                 if self.chess_board.ai_black.is_start and self.isAIStep() and Globals.step == 0:
                     pygame.time.delay(50)
-                    print('黑方AI走棋')
-                    # self.chess_board.ai_black.getChessLosc(self.chess_board)
-                    # print(self.chess_board.ai_black.generateMoves())
                     self._play_ai_turn()
 
             self.network.draw()
