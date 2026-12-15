@@ -14,7 +14,7 @@
   "paper_position_blend": 50,
   "competition_mode": "manual_screen_share",
   "rules_sha256": "af76cac780de60eec0f94a49c652e16ad7159ebc2bd78e7c889d2c1101aeac2e",
-  "search_sha256": "669f3cdb1e6041c9a0a251e2eaf50315856e2547a473b8c4ae1fd081c192fac0",
+  "search_sha256": "8c4c95b8b3af2ca857487155097182005cf5811180fc27750326da47c3d5dba8",
   "strategy_sha256": "b30b5489574b566725fceff9f1781495776f649c01637807a53d8ce7e069a770",
   "referee_timing_rule": "not_confirmed"
 }

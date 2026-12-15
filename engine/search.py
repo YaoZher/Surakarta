@@ -251,7 +251,6 @@ class Searcher:
                 break
 
         if completed_depth == 0:
-            completed_depth = 1
             best_score = self._evaluate(board, limits.no_capture_plies, limits.recent_hashes)
 
         elapsed = (time.perf_counter() - start_time) * 1000.0
