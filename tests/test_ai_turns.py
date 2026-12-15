@@ -15,9 +15,21 @@ from Class.GameManager import GameManage
 from Class.Globals import Globals
 from engine.board import BoardState
 from engine.search import SearchResult
+from engine.zobrist import hash_board
 
 
 class SearchAdapterTests(unittest.TestCase):
+    def test_red_sees_initial_position_without_double_counting_black_move(self):
+        ai = SearchAI("red")
+        initial = BoardState.initial()
+        after_black = initial.apply(initial.legal_moves()[0])
+        hashes = [hash_board(initial), hash_board(after_black)]
+        ai.sync_game_history(after_black, hashes, 1)
+        ai._sync_observed_position(after_black)
+        self.assertEqual(ai._history, hashes)
+        self.assertIsNot(ai._history, hashes)
+        self.assertEqual(ai._no_capture_plies, 1)
+
     def test_fallback_replaces_only_move_and_preserves_search_stats(self):
         first, second = BoardState.initial().legal_moves()[:2]
         source = SearchResult(first, -42, 3, 240, 12.5, True, tt_probes=91,

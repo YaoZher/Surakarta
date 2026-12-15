@@ -237,6 +237,12 @@ class SearchAI:
             self._history.append(current_hash)
         self._last_observed_counts = counts
 
+    def sync_game_history(self, board: BoardState, hashes: list[int], no_capture_plies: int) -> None:
+        """Seed either colour from the complete game, including the current position."""
+        self._history = list(hashes)
+        self._last_observed_counts = (board.count(Color.BLACK), board.count(Color.RED))
+        self._no_capture_plies = no_capture_plies
+
     @staticmethod
     def _fallback_result(move, source: SearchResult | None = None) -> SearchResult:
         if source is None:
