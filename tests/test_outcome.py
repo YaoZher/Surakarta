@@ -4,6 +4,7 @@ from engine.board import BoardState, Color, Outcome
 from engine.evaluate import WIN_SCORE, terminal_score
 from engine.search import Searcher, SearchLimits
 from engine.zobrist import hash_board
+from networking.server import Player, Room, RoomService
 
 
 class OutcomeTests(unittest.TestCase):
@@ -30,6 +31,15 @@ class OutcomeTests(unittest.TestCase):
         self.assertEqual(child.outcome(no_capture_plies=80), Outcome(None, "no_capture_80"))
         self.assertIsNone(child.outcome(no_capture_plies=80, no_capture_limit=0))
         self.assertIsNone(Searcher().search(child, SearchLimits(no_capture_plies=80)).move)
+
+    def test_room_and_search_agree_on_eightieth_quiet_ply(self):
+        board = BoardState.from_rows(
+            ["BR....", ".R....", "......", "......", "....R.", "......"], Color.BLACK)
+        room = Room("ABCDEF", Player("B", socket=object()), Player("R", socket=object()),
+                    board=board, status="playing", no_capture=79)
+        RoomService()._move(room, "black", {"start": [0, 0], "end": [1, 0]})
+        self.assertEqual(room.result, {"winner": None, "reason": "no_capture_80"})
+        self.assertEqual(terminal_score(room.board, no_capture_plies=room.no_capture), 0)
 
     def test_repeated_root_is_finished_only_on_third_occurrence(self):
         board = BoardState.initial()

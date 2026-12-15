@@ -17,7 +17,7 @@ from typing import Any
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
-from engine.board import BoardState, Color, opponent
+from engine.board import BoardState, Color
 
 VERSION = 1
 COLORS = {"black": Color.BLACK, "red": Color.RED}
@@ -433,14 +433,11 @@ class RoomService:
                            "capture": move.is_capture, "text": text})
         position = room.board.cells, room.board.side_to_move
         room.positions[position] += 1
-        if room.board.count(opponent(COLORS[color])) == 0:
-            self._finish(room, color, "no_pieces")
-        elif not room.board.legal_moves():
-            self._finish(room, color, "no_legal_moves")
-        elif room.positions[position] >= 3:
-            self._finish(room, None, "threefold_repetition")
-        elif room.no_capture >= 80:
-            self._finish(room, None, "no_capture_80")
+        outcome = room.board.outcome(occurrences=room.positions[position],
+                                     no_capture_plies=room.no_capture)
+        if outcome:
+            winner = outcome.winner.name.lower() if outcome.winner else None
+            self._finish(room, winner, outcome.reason)
 
     def _expire_disconnect(self, room: Room, now: float) -> bool:
         """Enforce grace deadlines on access as well as during periodic cleanup."""
