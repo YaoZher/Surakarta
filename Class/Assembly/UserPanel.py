@@ -35,7 +35,7 @@ class UserPanel:
         self.control_up = ControlPanel( up + 10, up + control_height + 10, left, right, "黑方", "人类")  # 上控制面板
         self.stateinfo = TextBox(state_top + 8, state_middle, left + 14, left + 86, '状态', Theme.FONT_BOLD, 16, Theme.TEXT_SECONDARY, Theme.SURFACE, False)
         self.state = TextBox(state_top + 8, state_middle, left + 86, right - 14, '等待开始', Theme.FONT_REGULAR, 16, Theme.PRIMARY, Theme.SURFACE, False)
-        self.ai_diagnostics = TextBox(state_middle, state_bottom - 6, left + 14, right - 14, '人工智能：等待中', Theme.FONT_REGULAR, 13, Theme.TEXT_TERTIARY, Theme.SURFACE, False)
+        self.ai_diagnostics = TextBox(state_middle, state_bottom - 6, left + 14, right - 14, '人工智能：等待中', Theme.FONT_REGULAR, 13, Theme.TEXT_SECONDARY, Theme.SURFACE, False)
         self.control_down = ControlPanel(down - control_height - 10, down - 10, right - control_width, right, "红方", "人类")  # 下控制面板
 
     def draw(self, screen:Surface):
@@ -183,19 +183,19 @@ class UserPanel:
         if ai is None:
             return "人工智能：等待中"
         data = ai.diagnostics()
-        content = (
-            f"AI 深度{data['depth']} | {data['elapsed_ms']:.0f}毫秒 | "
-            f"{data['nodes']:,}节点"
-        )
+        fields = [f"AI 深度{data['depth']}/{data['target_depth']}", f"{data['elapsed_ms']:.0f}ms"]
         remaining = data.get("remaining_ms")
         if remaining is not None:
             seconds = max(0, int(remaining // 1000))
-            content += f" | 剩余 {seconds // 60:02d}:{seconds % 60:02d}"
+            fields.append(f"剩余 {seconds // 60:02d}:{seconds % 60:02d}")
+        # Keep the critical status visible in the same space as the node count.
         if data.get("time_forfeit"):
-            content += " | 超时判负"
-        if data.get("fallback"):
-            return f"{content} | 已启用兜底"
-        return content
+            fields.append("超时判负")
+        elif data.get("fallback"):
+            fields.append("已启用兜底")
+        else:
+            fields.append(f"{data['nodes']:,}节点")
+        return " · ".join(fields)
 
     def updateAIDiagnostics(self, screen: Surface, ai) -> None:
         self.ai_diagnostics.updateContent(screen, self.format_ai_diagnostics(ai))

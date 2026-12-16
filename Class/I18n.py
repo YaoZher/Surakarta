@@ -68,7 +68,7 @@ def translate(content: str) -> str:
         return f'فاز {CATALOG[match[1]]} (انتهى وقت {CATALOG[match[2]]})'
     if text.startswith('AI 深度'):
         return (text.replace('AI 深度', 'عمق ').replace('毫秒', 'ms')
-                .replace('节点', 'عقدة').replace('剩余 ', 'باقي ')
+                .replace('节点', ' عقدة').replace('剩余 ', 'باقي ')
                 .replace('超时判负', 'خسارة بالوقت').replace('已启用兜底', 'نقلة احتياطية'))
     match = re.fullmatch(r'房间 (.*?) · (黑方|红方) · 不限时', text)
     if match:

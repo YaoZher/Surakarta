@@ -37,6 +37,7 @@ class SearchAI:
         self.total_time_ms = self._env_int("SURAKARTA_TOTAL_TIME_MS", 900_000, 0, MAX_TOTAL_CLOCK_MS)
         self.clock = TotalClock(initial_ms=self.total_time_ms) if self.total_time_ms > 0 else None
         self.last_budget_ms = self.time_ms
+        self.last_target_depth = self.max_depth
         self.time_forfeit = False
         self.last_result: SearchResult | None = None
         self.last_error = ""
@@ -106,6 +107,8 @@ class SearchAI:
     def begin_turn(self, board: BoardState) -> SearchLimits | None:
         """Prepare immutable search inputs on the thread that owns the UI."""
         self.last_error = ""
+        self.last_result = None
+        self.last_target_depth = self.max_depth
         self.used_fallback = False
         self.time_forfeit = False
         self._sync_observed_position(board)
@@ -132,7 +135,7 @@ class SearchAI:
             )
             budget_ms = min(budget_ms, self.time_ms)
         self.last_budget_ms = budget_ms
-        return SearchLimits(
+        limits = SearchLimits(
             max_depth=self.max_depth,
             time_ms=budget_ms,
             recent_hashes=recent_hashes,
@@ -142,6 +145,9 @@ class SearchAI:
             move_count=self._move_count + 1,
             endgame_bonus=self.endgame_bonus,
         )
+        # Capture the target before the move changes the piece count.
+        self.last_target_depth = limits.target_depth(board)
+        return limits
 
     def stop_clock(self, finished_at=None):
         if self.clock is not None:
@@ -180,25 +186,15 @@ class SearchAI:
         end_chess = chess_board.chess_locs[end[0] + 2][end[1] + 2]
         return start_chess, end_chess
 
-    def diagnostics(self) -> dict[str, int | float | bool]:
+    def diagnostics(self) -> dict[str, int | float | bool | None]:
         result = self.last_result
         remaining_ms = self.clock.remaining_ms(self.engine_color) if self.clock is not None else None
-        if result is None:
-            return {
-                "depth": 0,
-                "elapsed_ms": 0.0,
-                "nodes": 0,
-                "timed_out": False,
-                "fallback": self.used_fallback,
-                "budget_ms": self.last_budget_ms,
-                "remaining_ms": remaining_ms,
-                "time_forfeit": self.time_forfeit,
-            }
         return {
-            "depth": result.depth,
-            "elapsed_ms": result.elapsed_ms,
-            "nodes": result.nodes,
-            "timed_out": result.timed_out,
+            "depth": result.depth if result else 0,
+            "target_depth": self.last_target_depth,
+            "elapsed_ms": result.elapsed_ms if result else 0.0,
+            "nodes": result.nodes if result else 0,
+            "timed_out": result.timed_out if result else False,
             "fallback": self.used_fallback,
             "budget_ms": self.last_budget_ms,
             "remaining_ms": remaining_ms,
@@ -210,6 +206,8 @@ class SearchAI:
         self._history.clear()
         self._move_count = 0
         self.last_result = None
+        self.last_target_depth = self.max_depth
+        self.last_budget_ms = self.time_ms
         self.last_error = ""
         self.used_fallback = False
         self.time_forfeit = False
