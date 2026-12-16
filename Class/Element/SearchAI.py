@@ -29,6 +29,7 @@ class SearchAI:
             opening_book=opening_book,
         )
         self.max_depth = self._env_int("SURAKARTA_AI_DEPTH", 5, 1, 12)
+        self.endgame_bonus = True
         # SURAKARTA_AI_MS remains a useful fixed-budget override for quick UI
         # debugging. Competition mode defaults to one 15-minute clock per AI
         # and has no increment.
@@ -55,9 +56,11 @@ class SearchAI:
         time_ms: int,
         total_time_ms: int,
         eval_profile: str,
+        endgame_bonus: bool = True,
     ) -> None:
         """Apply settings from the UI and reset per-game search context."""
         self.max_depth = max(1, min(12, int(depth)))
+        self.endgame_bonus = endgame_bonus
         self.time_ms = max(50, min(20_000, int(time_ms)))
         self.total_time_ms = max(0, min(MAX_TOTAL_CLOCK_MS, int(total_time_ms)))
         self.eval_profile = eval_profile
@@ -137,6 +140,7 @@ class SearchAI:
             no_capture_limit=self.no_capture_limit,
             full_history=full_history,
             move_count=self._move_count + 1,
+            endgame_bonus=self.endgame_bonus,
         )
 
     def stop_clock(self, finished_at=None):

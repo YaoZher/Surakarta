@@ -76,6 +76,19 @@ class SearchLimits:
     # (ref: Kishimoto & Müller 2004)
     full_history: tuple[int, ...] = ()
     move_count: int = 0
+    endgame_bonus: bool = True
+
+    def target_depth(self, board: BoardState) -> int:
+        """Iterative deepening target before any time or forced-win cutoff."""
+        depth = max(1, self.max_depth)
+        if not self.endgame_bonus:
+            return depth
+        pieces = board.count(Color.BLACK) + board.count(Color.RED)
+        if pieces <= LATE_ENDGAME_DEPTH_THRESHOLD:
+            return depth + LATE_ENDGAME_DEPTH_BONUS
+        if pieces <= ENDGAME_DEPTH_THRESHOLD:
+            return depth + ENDGAME_DEPTH_BONUS
+        return depth
 
 
 @dataclass(slots=True)
@@ -238,7 +251,7 @@ class Searcher:
         completed_depth = 0
         timed_out = False
 
-        max_depth = max(limits.max_depth, 1) + self._endgame_depth_bonus(board)
+        max_depth = limits.target_depth(board)
         for depth in range(1, max_depth + 1):
             try:
                 if completed_depth > 0:
@@ -280,16 +293,6 @@ class Searcher:
             self.stats.aspiration_researches,
             self.stats.pvs_searches,
         )
-
-    @staticmethod
-    def _endgame_depth_bonus(board: BoardState) -> int:
-        """Spend available time on extra quiet depth in small endgames."""
-        pieces = board.count(Color.BLACK) + board.count(Color.RED)
-        if pieces <= LATE_ENDGAME_DEPTH_THRESHOLD:
-            return LATE_ENDGAME_DEPTH_BONUS
-        if pieces <= ENDGAME_DEPTH_THRESHOLD:
-            return ENDGAME_DEPTH_BONUS
-        return 0
 
     # ─────────────────────────────────────────────────────────────
     #  Module‑4: time budget
