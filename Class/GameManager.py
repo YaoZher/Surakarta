@@ -1,4 +1,5 @@
 import sys
+import time
 from pathlib import Path
 
 # 导入pygame库

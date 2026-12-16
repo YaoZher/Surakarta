@@ -128,6 +128,15 @@ class LocalAITurnTests(unittest.TestCase):
                 self.assertEqual(ai._history, self.game._hashes)
             self.assertEqual(len(self.game._hashes), step + 1)
 
+    def test_depth_one_plays_with_total_clock_off(self):
+        self.start_match(red_ai=False)
+        ai = self.game.chess_board.ai_black
+        ai.configure(depth=1, time_ms=500, total_time_ms=0, eval_profile="baseline")
+        self.wait_for_move()
+        self.assertIsNone(ai.clock)
+        self.assertEqual(ai.last_result.depth, 1)
+        self.assertFalse(ai.used_fallback)
+
     def test_ai_stops_at_human_turn(self):
         self.start_match(red_ai=False)
         self.wait_for_move()
