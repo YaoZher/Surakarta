@@ -1,4 +1,6 @@
 import os
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -12,6 +14,8 @@ from Class import I18n
 from Class.DepthProbe import DepthResult
 from Class.Element.SettingsPanel import SettingsPanel
 from Class.Settings import AISettings, DEPTH_OPTIONS
+from Class.GameManager import GameManage
+from Class.Globals import Globals
 
 
 def click(panel, rect):
@@ -113,3 +117,49 @@ class StrengthPanelTests(unittest.TestCase):
             self.panel.draw(self.screen)
             click(self.panel, self.panel.controls["adopt"])
             self.assertEqual(self.panel.settings, self.original)
+
+
+class SettingsFlowTests(unittest.TestCase):
+    def setUp(self):
+        Globals.reset()
+        self.addCleanup(Globals.reset)
+        self.addCleanup(pygame.quit)
+        self.game = GameManage()
+        self.addCleanup(self.game.network.shutdown)
+        pygame.event.clear()
+
+    def click(self, rect):
+        pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=rect.center))
+        self.game.check_event()
+
+    def test_apply_persists_to_disk_and_the_next_match_record(self):
+        game = self.game
+        panel = game.settings_panel
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "settings.json"
+            save = AISettings.save
+            with patch.object(AISettings, "save", lambda s: save(s, path)):
+                self.click(game.menu.buttons[4].rect)
+                self.click(panel.preset_rects["light"])
+                self.click(panel.depth_rects[12])
+                self.click(panel.bonus_rects[False])
+                self.assertFalse(path.exists())
+                self.click(panel.apply_rect)
+            saved = AISettings.load(path)
+            self.assertEqual((saved.depth, saved.endgame_bonus, saved.time_ms), (12, False, 500))
+            for ai in (game.chess_board.ai_black, game.chess_board.ai_red):
+                self.assertEqual((ai.max_depth, ai.endgame_bonus, ai.time_ms), (12, False, 500))
+            with patch("Class.GameManager.RECORDS_DIR", Path(folder)):
+                self.click(game.menu.buttons[0].rect)
+                self.assertEqual(game.recorder.settings, saved.to_dict())
+                self.assertFalse(game.menu.buttons[4].is_abled)
+
+    def test_write_failure_keeps_session_settings_usable(self):
+        panel = self.game.settings_panel
+        self.click(self.game.menu.buttons[4].rect)
+        self.click(panel.depth_rects[9])
+        with patch.object(AISettings, "save", side_effect=PermissionError):
+            self.click(panel.apply_rect)
+        self.assertEqual(self.game.chess_board.ai_red.max_depth, 9)
+        self.assertIn("未保存", self.game.user_panel.state.content)
+        self.assertFalse(panel.visible)

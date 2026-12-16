@@ -269,8 +269,13 @@ class GameManage:
                         self.user_panel.updateState(self.screen, "对局中参数已锁定")
                         continue
                     self.ai_settings = self.settings_panel.settings.normalized()
-                    self.ai_settings.save()
                     self.chess_board.apply_ai_settings(self.ai_settings)
+                    try:
+                        self.ai_settings.save()
+                    except OSError:
+                        self._draw_scene()
+                        self.user_panel.updateState(self.screen, "设置已应用，未保存到磁盘")
+                        continue
                 if action or event.type == MOUSEBUTTONDOWN or old_hover != self.settings_panel.hovered:
                     self._draw_scene()
                 continue
