@@ -23,6 +23,7 @@ class AISettings:
     time_ms: int = 5_000
     total_time_ms: int = 900_000
     eval_profile: str = "baseline"
+    endgame_bonus: bool = True
 
     def normalized(self) -> AISettings:
         depth = min(DEPTH_OPTIONS, key=lambda value: abs(value - int(self.depth)))
@@ -37,6 +38,7 @@ class AISettings:
             time_ms=time_ms,
             total_time_ms=total_time_ms,
             eval_profile=profile,
+            endgame_bonus=self.endgame_bonus if isinstance(self.endgame_bonus, bool) else True,
         )
 
     def to_dict(self) -> dict[str, int | str]:
@@ -46,6 +48,7 @@ class AISettings:
             "time_ms": value.time_ms,
             "total_time_ms": value.total_time_ms,
             "eval_profile": value.eval_profile,
+            "endgame_bonus": value.endgame_bonus,
         }
 
     @classmethod
@@ -65,6 +68,7 @@ class AISettings:
             time_ms=read_int("time_ms", defaults.time_ms),
             total_time_ms=read_int("total_time_ms", defaults.total_time_ms),
             eval_profile=str(payload.get("eval_profile", defaults.eval_profile)),
+            endgame_bonus=payload.get("endgame_bonus", defaults.endgame_bonus),
         ).normalized()
 
     @classmethod
