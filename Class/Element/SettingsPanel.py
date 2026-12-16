@@ -6,6 +6,7 @@ import pygame
 from pygame import Rect, Surface
 
 from Class import Theme, I18n
+from Class.DepthProbe import DepthProbe, DepthResult
 from Class.Settings import (
     AISettings, CLOCK_OPTIONS_MS, DEPTH_OPTIONS, PROFILE_OPTIONS,
     STRENGTH_PRESETS, TIME_OPTIONS_MS,
@@ -23,6 +24,9 @@ class SettingsPanel:
         self.visible = False
         self.settings = settings.normalized()
         self.hovered: str | None = None
+        self.probe: DepthProbe | None = None
+        self.probe_result: DepthResult | None = None
+        self.probe_error = False
         self.card = Rect(300, 27, 800, 646)
         self._fonts = {}
         self._layout_language = None
@@ -42,6 +46,7 @@ class SettingsPanel:
         self.cancel_rect = box(482, 578, 130, 44)
         self.preset_rects = {key: box(32 + i * 248, 86, 240, 62)
                              for i, key in enumerate(STRENGTH_PRESETS)}
+        self.probe_bar = box(32, 160, 736, 62)
         self.depth_minus = box(252, 244, 38)
         self.depth_plus = box(730, 244, 38)
         self.depth_rects = {n: box(296 + i * 36, 244, 32) for i, n in enumerate(DEPTH_OPTIONS)}
@@ -54,6 +59,7 @@ class SettingsPanel:
         self.profile_rects = {key: box(312 + i * 116, 500, 108)
                               for i, key in enumerate(PROFILE_OPTIONS)}
         self.controls = {
+            "probe": box(628, 172, 126), "adopt": box(494, 172, 122),
             "close": self.close_rect, "cancel": self.cancel_rect, "apply": self.apply_rect,
             "depth_minus": self.depth_minus, "depth_plus": self.depth_plus,
             "time_minus": self.time_minus, "time_plus": self.time_plus,
@@ -65,17 +71,40 @@ class SettingsPanel:
         }
 
     def open(self, settings: AISettings) -> None:
+        self._reset_probe()
         self._sync_layout()
         self.settings = settings.normalized()
         self.visible = True
         self.hovered = None
 
     def close(self) -> None:
+        self._reset_probe()
         self.visible = False
         self.hovered = None
 
+    def _reset_probe(self) -> None:
+        if self.probe is not None:
+            self.probe.cancel()
+        self.probe = None
+        self.probe_result = None
+        self.probe_error = False
+
+    def poll_probe(self) -> bool:
+        """Called on the UI thread. Only a completed, current probe can change the panel."""
+        if self.probe is None or self.probe.is_alive():
+            return False
+        self.probe_result = self.probe.result
+        self.probe_error = self.probe.error or self.probe_result is None
+        self.probe = None
+        return True
+
     def _control_at(self, pos):
-        return next((key for key, rect in self.controls.items() if rect.collidepoint(pos)), None)
+        for key, rect in self.controls.items():
+            if key == "adopt" and not (self.probe_result and self.probe_result.depth):
+                continue
+            if rect.collidepoint(pos):
+                return key
+        return None
 
     def handle_event(self, event: pygame.event.Event) -> str | None:
         if not self.visible:
@@ -96,7 +125,19 @@ class SettingsPanel:
         if control is None:
             return None
         draft = self.settings
-        if control in STRENGTH_PRESETS:
+        if control == "probe":
+            running = self.probe is not None
+            self._reset_probe()
+            if not running:
+                self.probe = DepthProbe(draft)
+                try:
+                    self.probe.start()
+                except RuntimeError:
+                    self.probe = None
+                    self.probe_error = True
+        elif control == "adopt":
+            self.settings = replace(draft, depth=self.probe_result.depth)
+        elif control in STRENGTH_PRESETS:
             self.settings = draft.with_preset(control)
         elif control in {"depth_minus", "depth_plus"}:
             self.settings = replace(draft, depth=self._step(draft.depth, DEPTH_OPTIONS, control))
@@ -115,6 +156,9 @@ class SettingsPanel:
             self.settings = replace(draft, total_time_ms=draft.total_time_ms or 900_000)
         elif control in PROFILE_OPTIONS:
             self.settings = replace(draft, eval_profile=control)
+        if (draft.time_ms != self.settings.time_ms or draft.eval_profile != self.settings.eval_profile
+                or draft.total_time_ms != self.settings.total_time_ms):
+            self._reset_probe()
         return None
 
     @staticmethod
@@ -147,9 +191,8 @@ class SettingsPanel:
             info = I18n.translate("{n} 层 · {time}").format(n=depth, time=self._format_ms(ms))
             self._center(screen, name.move(0, 24), info, 13, Theme.TEXT_SECONDARY)
 
-        self._label(screen, "每层代表一方走一步，时间不足时会提前停止", 181,
-                    15, Theme.TEXT_SECONDARY)
-        self._row(screen, "基础深度", "点选 1–12 层", 244, 205)
+        self._draw_probe(screen)
+        self._row(screen, "基础深度", "每层代表一方走一步", 244, 205)
         self._button(screen, "depth_minus", "−", size=18)
         self._button(screen, "depth_plus", "+", size=18)
         for n in DEPTH_OPTIONS:
@@ -179,6 +222,34 @@ class SettingsPanel:
         self._label(screen, name, 590, 16, Theme.PRIMARY, bold=True)
         self._button(screen, "cancel", "取消")
         self._button(screen, "apply", "应用", primary=True)
+
+    def _draw_probe(self, screen):
+        pygame.draw.rect(screen, Theme.SURFACE_ALT, self.probe_bar, border_radius=10)
+        result = self.probe_result
+        title = "本机深度建议"
+        detail = "快速测试开局与中盘，每个局面最多分配 1.5 秒"
+        button = "测试本机"
+        if self.probe is not None:
+            title = "正在测试本机…"
+            detail = "测试在后台运行，不占用对局时间"
+            button = "停止测试"
+        elif self.probe_error:
+            title = "测试未完成"
+            detail = "请重新测试或手动选择深度"
+        elif result is not None:
+            button = "重新测试"
+            if result.depth:
+                title = I18n.translate("建议 {n} 层").format(n=result.depth)
+                detail = I18n.translate("开局 {a} 层 · 中盘 {b} 层 · 实战深度随局面变化").format(
+                    a=result.depths[0], b=result.depths[1])
+                used = self.settings.depth == result.depth
+                self._button(screen, "adopt", "已选用" if used else "采用建议", used)
+            else:
+                title = "未完成第一层搜索"
+                detail = "尝试增加单步时间或放宽总时钟后重试"
+        self._label(screen, title, 169, 16, bold=True, width=430, x=48)
+        self._label(screen, detail, 195, 13, Theme.TEXT_SECONDARY, width=430, x=48)
+        self._button(screen, "probe", button)
 
     def _row(self, screen, title, helper, y, width=485):
         self._label(screen, title, y - 2, 17, bold=True, width=width)

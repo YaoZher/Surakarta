@@ -245,6 +245,7 @@ class GameManage:
                 continue
             # 如果鼠标点击右上角关闭按钮，则关闭，退出程序
             if event.type == QUIT:
+                self.settings_panel.close()
                 self._cancel_ai_turn()
                 if not self.network.active:
                     self._save_record("exit")
@@ -260,6 +261,7 @@ class GameManage:
                 continue
 
             if self.settings_panel.visible:
+                old_hover = self.settings_panel.hovered
                 action = self.settings_panel.handle_event(event)
                 if action == "apply":
                     if Globals.game_start:
@@ -269,11 +271,9 @@ class GameManage:
                     self.ai_settings = self.settings_panel.settings.normalized()
                     self.ai_settings.save()
                     self.chess_board.apply_ai_settings(self.ai_settings)
-                elif action == "cancel":
-                    pass
-                self._draw_scene()
-                if event.type in (MOUSEBUTTONDOWN, MOUSEMOTION, KEYDOWN):
-                    continue
+                if action or event.type == MOUSEBUTTONDOWN or old_hover != self.settings_panel.hovered:
+                    self._draw_scene()
+                continue
             # 如果鼠标点击
             if event.type == MOUSEBUTTONDOWN:
                 # 游戏开始并且游戏未暂停并且鼠标在棋盘范围内点击
@@ -446,6 +446,8 @@ class GameManage:
         while True:
             self.network.poll()
             self.check_event()
+            if self.settings_panel.poll_probe():
+                self._draw_scene()
             self._tick_local_game()
             self.network.draw()
             pygame.display.update()  # 刷新显示
