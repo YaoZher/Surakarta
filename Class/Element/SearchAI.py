@@ -129,11 +129,7 @@ class SearchAI:
                 self.last_result = SearchResult(None, 0, 0, 0, 0.0, False)
                 self.last_error = "AI total clock expired before search"
                 return None
-            budget_ms = self.clock.allocate_turn_ms(
-                self.engine_color,
-                expected_remaining_turns=self._estimate_remaining_turns(board),
-            )
-            budget_ms = min(budget_ms, self.time_ms)
+            budget_ms = self.clock.budget_for_position(board, self.time_ms)
         self.last_budget_ms = budget_ms
         limits = SearchLimits(
             max_depth=self.max_depth,
@@ -217,11 +213,6 @@ class SearchAI:
             self.clock = TotalClock(initial_ms=self.total_time_ms)
         else:
             self.clock = None
-
-    @staticmethod
-    def _estimate_remaining_turns(board: BoardState) -> int:
-        pieces = board.count(Color.BLACK) + board.count(Color.RED)
-        return min(110, max(12, 16 + 3 * pieces))
 
     def _sync_observed_position(self, board: BoardState) -> None:
         """Add the current UI position before searching.

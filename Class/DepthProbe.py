@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import threading
 
 from Class.Settings import AISettings, DEPTH_OPTIONS
-from engine import BoardState, Color
+from engine import BoardState, Color, TotalClock
 from engine.eval_config import get_eval_weights
 from engine.search import Searcher, SearchLimits
 
@@ -33,6 +33,7 @@ class DepthProbe(threading.Thread):
     def __init__(self, settings: AISettings):
         super().__init__(name="Surakarta depth probe", daemon=True)
         self.budget_ms = min(settings.time_ms, 1_500)
+        self._total_ms = settings.total_time_ms
         self._profile = settings.eval_profile
         self._cancelled = threading.Event()
         self._result: DepthResult | None = None
@@ -48,11 +49,14 @@ class DepthProbe(threading.Thread):
     def run(self) -> None:
         try:
             weights = get_eval_weights(self._profile)
-            limits = SearchLimits(max_depth=DEPTH_OPTIONS[-1], time_ms=self.budget_ms)
+            # Each sample assumes a fresh balance. Never start a player's clock.
+            clock = TotalClock(initial_ms=self._total_ms) if self._total_ms else None
             depths = []
             for board in (BoardState.initial(), _MIDDLEGAME):
                 if self._cancelled.is_set():
                     return
+                budget = clock.budget_for_position(board, self.budget_ms) if clock else self.budget_ms
+                limits = SearchLimits(max_depth=DEPTH_OPTIONS[-1], time_ms=budget)
                 # A fresh searcher prevents the probe from changing a player's
                 # transposition table, search statistics or game clock.
                 searcher = Searcher(eval_weights=weights, cancelled=self._cancelled.is_set)

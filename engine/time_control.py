@@ -11,7 +11,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from .board import Color
+from .board import BoardState, Color
 
 
 ClockSource = Callable[[], float]
@@ -84,6 +84,13 @@ class TotalClock:
 
     def is_expired(self, side: Color) -> bool:
         return self.remaining_ms(side) <= 0
+
+    def budget_for_position(self, board: BoardState, per_move_ms: int) -> int:
+        """Use the same estimate during live play and offline calibration."""
+        pieces = board.count(Color.BLACK) + board.count(Color.RED)
+        turns = min(110, max(12, 16 + 3 * pieces))
+        allocated = self.allocate_turn_ms(board.side_to_move, expected_remaining_turns=turns)
+        return min(allocated, per_move_ms)
 
     def allocate_turn_ms(
         self,

@@ -49,6 +49,14 @@ class DepthProbeTests(unittest.TestCase):
                 self.assertEqual(limits.time_ms, 1500)
                 self.assertEqual(limits.max_depth, DEPTH_OPTIONS[-1])
 
+    def test_short_total_clock_reduces_each_samples_budget(self):
+        for total, expected in ((60_000, [613, 739]), (0, [1500, 1500])):
+            probe = DepthProbe(AISettings(time_ms=5000, total_time_ms=total))
+            with patch.object(Searcher, "search", autospec=True,
+                              return_value=SearchResult(None, 0, 2, 5, 10, True)) as search:
+                probe.run()
+            self.assertEqual([c.args[2].time_ms for c in search.call_args_list], expected)
+
     def test_cancel_during_opening_skips_second_sample(self):
         started = threading.Event()
 
