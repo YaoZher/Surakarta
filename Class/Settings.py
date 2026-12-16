@@ -8,8 +8,8 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SETTINGS_PATH = PROJECT_ROOT / "output" / "ui_settings.json"
 
-DEPTH_OPTIONS = (2, 3, 4, 5, 6, 7)
-TIME_OPTIONS_MS = (250, 500, 1_000, 2_000, 5_000, 10_000)
+DEPTH_OPTIONS = tuple(range(1, 13))
+TIME_OPTIONS_MS = (100, 250, 500, 1_000, 2_000, 3_000, 5_000, 10_000, 15_000, 20_000)
 MAX_TOTAL_CLOCK_MS = 120 * 60_000
 CLOCK_OPTIONS_MS = (0, *(minute * 60_000 for minute in range(1, 121)))
 PROFILE_OPTIONS = ("baseline", "candidate_016", "solid", "paper_2022")
