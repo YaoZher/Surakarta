@@ -2,10 +2,24 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from Class.Settings import AISettings, DEPTH_OPTIONS, TIME_OPTIONS_MS
+from Class.Settings import AISettings, DEPTH_OPTIONS, STRENGTH_PRESETS, TIME_OPTIONS_MS
 
 
 class StrengthSettingsTests(unittest.TestCase):
+    def test_presets_only_change_search_effort(self):
+        custom = AISettings(depth=8, time_ms=2000, total_time_ms=0,
+                            eval_profile="solid", endgame_bonus=False)
+        self.assertIsNone(custom.preset)
+        self.assertEqual(AISettings().preset, "balanced")
+        for name, pair in STRENGTH_PRESETS.items():
+            applied = custom.with_preset(name)
+            self.assertEqual((applied.depth, applied.time_ms), pair)
+            self.assertEqual(applied.preset, name)
+            self.assertEqual(applied.normalized(), applied)
+            self.assertEqual(applied.total_time_ms, 0)
+            self.assertEqual(applied.eval_profile, "solid")
+            self.assertFalse(applied.endgame_bonus)
+
     def test_full_range_and_clamping(self):
         self.assertEqual(DEPTH_OPTIONS, tuple(range(1, 13)))
         self.assertEqual(AISettings(depth=0, time_ms=1).normalized(),

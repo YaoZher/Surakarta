@@ -14,6 +14,14 @@ MAX_TOTAL_CLOCK_MS = 120 * 60_000
 CLOCK_OPTIONS_MS = (0, *(minute * 60_000 for minute in range(1, 121)))
 PROFILE_OPTIONS = ("baseline", "candidate_016", "solid", "paper_2022")
 
+# Presets only change search effort. The match clock, evaluation profile and
+# endgame preference belong to the player and survive preset changes.
+STRENGTH_PRESETS = {
+    "light": (3, 500),
+    "balanced": (5, 5_000),
+    "deep": (7, 10_000),
+}
+
 
 @dataclass(frozen=True, slots=True)
 class AISettings:
@@ -24,6 +32,15 @@ class AISettings:
     total_time_ms: int = 900_000
     eval_profile: str = "baseline"
     endgame_bonus: bool = True
+
+    @property
+    def preset(self) -> str | None:
+        return next((key for key, values in STRENGTH_PRESETS.items()
+                     if values == (self.depth, self.time_ms)), None)
+
+    def with_preset(self, key: str) -> AISettings:
+        depth, time_ms = STRENGTH_PRESETS[key]
+        return replace(self, depth=depth, time_ms=time_ms)
 
     def normalized(self) -> AISettings:
         depth = min(DEPTH_OPTIONS, key=lambda value: abs(value - int(self.depth)))
