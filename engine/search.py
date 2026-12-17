@@ -4,6 +4,7 @@ import os
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from functools import lru_cache
 from heapq import heapify, heappop, heappush
 from itertools import islice
 
@@ -201,6 +202,12 @@ class Searcher:
     cancelled: Callable[[], bool] | None = None
     _tt_context_key: int = field(default=0, init=False, repr=False)
     _root_opening_bonuses: dict[Move, int] = field(default_factory=dict, init=False, repr=False)
+    # Keep leaf scores local to each player/probe. Only static evaluation is
+    # path-independent; repetition, terminal and forced-escape checks stay outside.
+    _static_eval: Callable[..., int] = field(
+        default_factory=lambda: lru_cache(maxsize=8192)(evaluate),
+        init=False, repr=False, compare=False,
+    )
 
     def search(self, board: BoardState, limits: SearchLimits | None = None) -> SearchResult:
         limits = limits or SearchLimits()
@@ -809,15 +816,7 @@ class Searcher:
         board: BoardState,
         no_capture_plies: int,
     ) -> int:
-        my_moves = board.legal_moves()
-        enemy_moves = board.legal_moves(opponent(board.side_to_move))
-        return evaluate(
-            board,
-            no_capture_plies=no_capture_plies,
-            my_moves=my_moves,
-            enemy_moves=enemy_moves,
-            weights=self.eval_weights,
-        )
+        return self._static_eval(board, no_capture_plies=no_capture_plies, weights=self.eval_weights)
 
     # ─────────────────────────────────────────────────────────────
     #  Transposition table
