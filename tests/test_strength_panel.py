@@ -68,6 +68,23 @@ class StrengthPanelTests(unittest.TestCase):
         self.assertEqual(panel.settings, self.original)
 
     @patch("Class.Element.SettingsPanel.DepthProbe")
+    def test_probe_duration_tracks_draft_clock_and_language_before_and_during_test(self, probe_type):
+        panel = self.panel
+        for lang in ("zh", "ar"):
+            I18n.set_language(lang)
+            panel.open(self.original)
+            for key, seconds in ((None, "1.4"), ("clock_off", "8"), ("deep", "16"), ("probe", "16")):
+                if key:
+                    click(panel, panel.controls[key])
+                with patch.object(panel, "_label", wraps=panel._label) as label:
+                    panel._draw_probe(self.screen)
+                detail = label.call_args.args[1]
+                self.assertIn(seconds, detail)
+                self.assertEqual(I18n.contains_arabic(detail), lang == "ar")
+            panel.close()
+        self.assertEqual(probe_type.return_value.cancel.call_count, 2)
+
+    @patch("Class.Element.SettingsPanel.DepthProbe")
     def test_recommendation_is_opt_in_and_only_changes_depth(self, probe_type):
         probe = probe_type.return_value
         probe.is_alive.side_effect = (True, False)

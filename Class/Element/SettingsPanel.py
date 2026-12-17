@@ -6,7 +6,7 @@ import pygame
 from pygame import Rect, Surface
 
 from Class import Theme, I18n
-from Class.DepthProbe import DepthProbe, DepthResult
+from Class.DepthProbe import DepthProbe, DepthResult, estimated_probe_ms
 from Class.Settings import (
     AISettings, CLOCK_OPTIONS_MS, DEPTH_OPTIONS, PROFILE_OPTIONS,
     STRENGTH_PRESETS, TIME_OPTIONS_MS,
@@ -227,13 +227,8 @@ class SettingsPanel:
         pygame.draw.rect(screen, Theme.SURFACE_ALT, self.probe_bar, border_radius=10)
         result = self.probe_result
         title = "本机深度建议"
-        detail = "快速测试开局与中盘，每个局面最多分配 1.5 秒"
         button = "测试本机"
-        if self.probe is not None:
-            title = "正在测试本机…"
-            detail = "测试在后台运行，不占用对局时间"
-            button = "停止测试"
-        elif self.probe_error:
+        if self.probe_error:
             title = "测试未完成"
             detail = "请重新测试或手动选择深度"
         elif result is not None:
@@ -247,6 +242,14 @@ class SettingsPanel:
             else:
                 title = "未完成第一层搜索"
                 detail = "尝试增加单步时间或放宽总时钟后重试"
+        else:
+            seconds = round(estimated_probe_ms(self.settings) / 1000, 1)
+            detail = "按当前设置测试开局和中盘，合计约 {seconds} 秒"
+            if self.probe is not None:
+                title = "正在测试本机…"
+                detail = "预计共需 {seconds} 秒，测试不占用对局时间"
+                button = "停止测试"
+            detail = I18n.translate(detail).format(seconds=f"{seconds:g}")
         self._label(screen, title, 169, 16, bold=True, width=430, x=48)
         self._label(screen, detail, 195, 13, Theme.TEXT_SECONDARY, width=430, x=48)
         self._button(screen, "probe", button)
