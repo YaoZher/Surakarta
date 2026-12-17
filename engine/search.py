@@ -78,6 +78,19 @@ class SearchLimits:
     move_count: int = 0
     endgame_bonus: bool = True
 
+    def effective_time_ms(self, board: BoardState) -> float:
+        """Phase-adjusted search budget, shared with the device test preview."""
+        if self.time_ms < 800:
+            return float(self.time_ms)
+        pieces = board.count(Color.BLACK) + board.count(Color.RED)
+        if pieces > OPENING_PIECE_THRESHOLD:
+            factor = OPENING_TIME_FACTOR
+        elif pieces > MIDDLEGAME_PIECE_THRESHOLD:
+            factor = MIDDLEGAME_TIME_FACTOR
+        else:
+            factor = ENDGAME_TIME_FACTOR
+        return self.time_ms * factor
+
     def target_depth(self, board: BoardState) -> int:
         """Iterative deepening target before any time or forced-win cutoff."""
         depth = max(1, self.max_depth)
@@ -214,7 +227,7 @@ class Searcher:
         start_time = time.perf_counter()
 
         # ── Module‑4: time allocation by game phase (ref: SIA 5s/move experiments) ──
-        effective_ms = self._time_budget(board, limits)
+        effective_ms = limits.effective_time_ms(board)
 
         deadline = start_time + max(effective_ms, 1) / 1000.0
 
@@ -293,25 +306,6 @@ class Searcher:
             self.stats.aspiration_researches,
             self.stats.pvs_searches,
         )
-
-    # ─────────────────────────────────────────────────────────────
-    #  Module‑4: time budget
-    # ─────────────────────────────────────────────────────────────
-
-    @staticmethod
-    def _time_budget(board: BoardState, limits: SearchLimits) -> float:
-        # Only apply phase‑based allocation when the budget is generous
-        # enough.  Small budgets (tests, speed runs) keep the full amount.
-        if limits.time_ms < 800:
-            return float(limits.time_ms)
-        pieces = board.count(Color.BLACK) + board.count(Color.RED)
-        if pieces > OPENING_PIECE_THRESHOLD:
-            factor = OPENING_TIME_FACTOR
-        elif pieces > MIDDLEGAME_PIECE_THRESHOLD:
-            factor = MIDDLEGAME_TIME_FACTOR
-        else:
-            factor = ENDGAME_TIME_FACTOR
-        return limits.time_ms * factor
 
     # ─────────────────────────────────────────────────────────────
     #  Module‑2: history decay

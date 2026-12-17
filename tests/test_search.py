@@ -9,6 +9,13 @@ from engine.zobrist import hash_board
 
 
 class SearchTests(unittest.TestCase):
+    def test_phase_budget_keeps_short_controls_and_scales_long_ones(self):
+        start = BoardState.initial()
+        end = BoardState.from_rows(["B....R"] + ["......"] * 5, Color.RED)
+        self.assertEqual(SearchLimits(time_ms=799).effective_time_ms(start), 799)
+        self.assertEqual(SearchLimits(time_ms=5000).effective_time_ms(start), 3000)
+        self.assertEqual(SearchLimits(time_ms=5000).effective_time_ms(end), 4000)
+
     def test_forced_draw_outranks_negative_score_despite_recent_position(self):
         board = BoardState.initial()
         history = []
