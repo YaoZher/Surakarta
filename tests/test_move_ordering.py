@@ -1,11 +1,46 @@
+import random
 import unittest
 from unittest.mock import patch
 
 from engine import BoardState, Color
+from engine.opening_book import OpeningBook
 from engine.search import Searcher, WIN_CAPTURE_BONUS
 
 
 class MoveOrderingTests(unittest.TestCase):
+    def test_cutoff_does_not_score_unvisited_quiet_moves(self):
+        board = BoardState.initial()
+        moves = board.legal_moves()
+        ai = Searcher()
+        with patch.object(ai, "_reply_score", wraps=ai._reply_score) as score:
+            ordered = ai._ordered_children(board, moves, moves[-1], 1, ())
+            self.assertEqual(next(ordered), (moves[-1], board.apply(moves[-1])))
+            self.assertEqual(score.call_count, 1)
+
+    def test_lazy_order_matches_stable_sort_even_if_child_updates_history(self):
+        rng = random.Random(1701)
+        board = BoardState.initial()
+        recent = ()
+        for turn in range(48):
+            if board.is_terminal():
+                board, recent = BoardState.initial(), ()
+            moves = board.legal_moves()
+            book = OpeningBook()
+            if turn % 4 == 0:
+                book.add(board, rng.choice(moves))
+            ai = Searcher(opening_book=book, reply_capture_penalty_scale=(0, 0.75, 2)[turn % 3])
+            ai.killers[2] = tuple(moves[-2:])
+            ai.history = {move: rng.randrange(3) for move in moves}
+            tt = rng.choice(moves) if turn % 2 else None
+            expected = ai._order_moves(board, moves, tt, 3, recent, ply=2)
+            pending = ai._ordered_children(board, moves, tt, 2, recent)
+            first = next(pending)
+            ai.history[expected[-1]] = 10_000_000
+            self.assertEqual([first, *pending], [(m, board.apply(m)) for m in expected])
+            chosen = rng.choice(board.legal_captures() or moves)
+            board = board.apply(chosen)
+            recent = (chosen,) + recent[:2]
+
     def test_single_move_needs_no_reply_scoring(self):
         board = BoardState.initial()
         moves = board.legal_moves()[:1]

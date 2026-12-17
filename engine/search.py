@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from heapq import heapify, heappop, heappush
 from itertools import islice
 
 from .board import BoardState, Color, opponent
@@ -475,10 +476,7 @@ class Searcher:
         moves = board.legal_moves()
 
         searched = 0
-        for move in self._order_moves(
-            board, moves, tt_move, depth, recent_moves=limits.recent_moves, ply=ply,
-        ):
-            child = board.apply(move)
+        for move, child in self._ordered_children(board, moves, tt_move, ply, limits.recent_moves):
             child_no_capture = 0 if move.is_capture else no_capture_plies + 1
             if searched == 0:
                 score = -self._negamax(
@@ -658,18 +656,7 @@ class Searcher:
         ply: int | None = None,
         opening_bonuses: dict[Move, int] | None = None,
     ) -> list[Move]:
-        """Sort moves by estimated quality.
-
-        ``ply``, when provided, is used for killer‑move lookup instead of
-        ``depth``, fixing the ply‑vs‑depth mismatch in internal nodes.
-        ``depth`` is also used as a tie‑breaker so deeper searches prefer
-        moves that were good at similar remaining depths.
-
-        Each child board is created once via ``board.apply()`` and reply
-        captures are checked there — the same approach as the original code
-        that achieved 100‑0 wins vs greedy.  ``legal_captures()`` results
-        are LRU‑cached, making iterative deepening re‑visits fast.
-        """
+        """Full stable order for the root, timeout fallback and tactical moves."""
         killer_key = ply if ply is not None else depth
         if len(moves) <= 1:
             if moves and moves[0] in self.killers.get(killer_key, ()):
@@ -683,6 +670,43 @@ class Searcher:
             reverse=True,
         )
 
+    def _ordered_children(
+        self, board: BoardState, moves: list[Move], tt_move: Move | None,
+        ply: int, recent_moves: tuple[Move, ...],
+    ) -> Iterator[tuple[Move, BoardState]]:
+        """Yield the same stable order as a full sort, stopping work on cutoffs.
+
+        Score all history and killer bonuses before descending into any child.
+        A capture may win outright, so it must be resolved immediately. For a
+        quiet move, replies can only lower its score. Defer building that child
+        until its upper bound can beat the best fully scored move. The index
+        breaks ties in the original legal order, including across both queues.
+        """
+        pending = []
+        ready = []
+        for index, move in enumerate(moves):
+            score = self._ordering_base(board, move, tt_move, ply, recent_moves)
+            if move.is_capture or self.reply_capture_penalty_scale < 0:
+                child = board.apply(move)
+                score += self._reply_score(move, child)
+                ready.append((-score, index, move, child))
+            else:
+                pending.append((-score, index, move))
+        pending.sort(reverse=True)
+        heapify(ready)
+        while pending or ready:
+            if pending and (not ready or pending[-1] < ready[0]):
+                neg_score, index, move = pending.pop()
+                child = board.apply(move)
+                adjustment = self._reply_score(move, child)
+                if adjustment == 0:
+                    yield move, child
+                else:
+                    heappush(ready, (neg_score - adjustment, index, move, child))
+            else:
+                _, _, move, child = heappop(ready)
+                yield move, child
+
     def _move_score(
         self,
         board: BoardState,
@@ -691,6 +715,17 @@ class Searcher:
         killer_key: int,
         recent_moves: tuple[Move, ...],
         depth_tiebreaker: int = 1,
+    ) -> int:
+        score = self._ordering_base(board, move, tt_move, killer_key, recent_moves)
+        try:
+            child = board.apply(move)
+        except ValueError:
+            return score - 1_000_000
+        return score + self._reply_score(move, child) + depth_tiebreaker
+
+    def _ordering_base(
+        self, board: BoardState, move: Move, tt_move: Move | None,
+        killer_key: int, recent_moves: tuple[Move, ...],
     ) -> int:
         score = self.history.get(move, 0)
 
@@ -711,37 +746,29 @@ class Searcher:
             elif move in recent_moves:
                 score -= RECENT_MOVE_PENALTY
 
-        # ── Create child board once for reply‑capture checks ──
-        try:
-            child = board.apply(move)
-        except ValueError:
-            return int(score - 1_000_000)
-
-        reply_captures = child.legal_captures()
         if move.is_capture:
             score += CAPTURE_BONUS
             # ── Module‑1.2: position‑based capture bonus (SIA) ──
             end_row, end_col = move.end
             score += POSITION_CAPTURE_BONUS[end_row][end_col] * POSITION_CAPTURE_SCALE
-
-            # A legal reply rules out both elimination and immobilization.
-            if not reply_captures and child.winner() == board.side_to_move:
-                score += WIN_CAPTURE_BONUS
         else:
             row, col = move.end
             score += (3 - abs(2.5 - row)) * CENTER_SCALE
             score += (3 - abs(2.5 - col)) * CENTER_SCALE
-
-        if reply_captures:
-            targets = {reply.end for reply in reply_captures}
-            scale = self.reply_capture_penalty_scale
-            score -= int(len(targets) * THREATENED_PER_TARGET_PENALTY * scale)
-            if move.end in targets:
-                score -= int(IMMEDIATE_RECAPTURE_PENALTY * scale)
-            score -= int(GENERAL_REPLY_CAPTURE_PENALTY * scale)
-
-        score += depth_tiebreaker
         return int(score)
+
+    def _reply_score(self, move: Move, child: BoardState) -> int:
+        replies = child.legal_captures()
+        if not replies:
+            if move.is_capture and child.winner() == opponent(child.side_to_move):
+                return WIN_CAPTURE_BONUS
+            return 0
+        targets = {reply.end for reply in replies}
+        scale = self.reply_capture_penalty_scale
+        penalty = int(len(targets) * THREATENED_PER_TARGET_PENALTY * scale)
+        if move.end in targets:
+            penalty += int(IMMEDIATE_RECAPTURE_PENALTY * scale)
+        return -penalty - int(GENERAL_REPLY_CAPTURE_PENALTY * scale)
 
     # ─────────────────────────────────────────────────────────────
     #  Module‑2: killer‑move recording
