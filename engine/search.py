@@ -671,6 +671,10 @@ class Searcher:
         are LRU‑cached, making iterative deepening re‑visits fast.
         """
         killer_key = ply if ply is not None else depth
+        if len(moves) <= 1:
+            if moves and moves[0] in self.killers.get(killer_key, ()):
+                self.stats.killer_hits += 1
+            return moves
         return sorted(
             moves,
             key=lambda m: self._move_score(
@@ -701,10 +705,11 @@ class Searcher:
             self.stats.killer_hits += 1
 
         # ── Module‑3: cycle detection (2‑step + 3‑step) ──
-        if self._is_cycle(move, recent_moves):
-            score -= BACKTRACK_PENALTY
-        elif any(move == recent for recent in recent_moves):
-            score -= RECENT_MOVE_PENALTY
+        if recent_moves:
+            if self._is_cycle(move, recent_moves):
+                score -= BACKTRACK_PENALTY
+            elif move in recent_moves:
+                score -= RECENT_MOVE_PENALTY
 
         # ── Create child board once for reply‑capture checks ──
         try:
@@ -712,30 +717,28 @@ class Searcher:
         except ValueError:
             return int(score - 1_000_000)
 
+        reply_captures = child.legal_captures()
         if move.is_capture:
             score += CAPTURE_BONUS
             # ── Module‑1.2: position‑based capture bonus (SIA) ──
             end_row, end_col = move.end
             score += POSITION_CAPTURE_BONUS[end_row][end_col] * POSITION_CAPTURE_SCALE
 
-            moving = board.side_to_move
-            if child.winner() == moving:
+            # A legal reply rules out both elimination and immobilization.
+            if not reply_captures and child.winner() == board.side_to_move:
                 score += WIN_CAPTURE_BONUS
         else:
             row, col = move.end
             score += (3 - abs(2.5 - row)) * CENTER_SCALE
             score += (3 - abs(2.5 - col)) * CENTER_SCALE
 
-        # ── Reply‑capture detection (on child board) ──
-        # ``child.legal_captures()`` is LRU‑cached; iterative deepening
-        # visits hit the cache making this fast on the second pass.
-        reply_captures = child.legal_captures()
-        threatened_targets = len({rc.end for rc in reply_captures})
-        score -= int(threatened_targets * THREATENED_PER_TARGET_PENALTY * self.reply_capture_penalty_scale)  # c022
-        if any(rc.end == move.end for rc in reply_captures):
-            score -= int(IMMEDIATE_RECAPTURE_PENALTY * self.reply_capture_penalty_scale)  # c022
         if reply_captures:
-            score -= int(GENERAL_REPLY_CAPTURE_PENALTY * self.reply_capture_penalty_scale)  # c022
+            targets = {reply.end for reply in reply_captures}
+            scale = self.reply_capture_penalty_scale
+            score -= int(len(targets) * THREATENED_PER_TARGET_PENALTY * scale)
+            if move.end in targets:
+                score -= int(IMMEDIATE_RECAPTURE_PENALTY * scale)
+            score -= int(GENERAL_REPLY_CAPTURE_PENALTY * scale)
 
         score += depth_tiebreaker
         return int(score)
