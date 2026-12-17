@@ -1,0 +1,27 @@
+import io
+import unittest
+from unittest.mock import patch
+
+from tools import ai_benchmark as bench
+
+
+class BenchmarkTests(unittest.TestCase):
+    def test_positions_reach_depth_one_and_match(self):
+        with patch("sys.stdout", new_callable=io.StringIO) as output:
+            bench.benchmark(bench.CURRENT, 1, 2000, 1)
+        for name in bench.POSITIONS:
+            self.assertIn(name, output.getvalue())
+
+    def test_fixed_depth_rejects_different_moves_and_incomplete_search(self):
+        first = (12.0, 4, 200, "E2D3", 17)
+        for other in ((11.0, 4, 200, "A2B3", 17), (10.0, 3, 200, "E2D3", 17)):
+            with patch.object(bench, "sample", side_effect=[first, other]), patch("sys.stdout", io.StringIO()):
+                with self.assertRaisesRegex(ValueError, "opening"):
+                    bench.benchmark(bench.CURRENT, 4, 1000, 1)
+
+    def test_timed_search_accepts_different_depths_and_alternates_order(self):
+        with patch.object(bench, "POSITIONS", {"opening": ()}), patch("sys.stdout", io.StringIO()):
+            with patch.object(bench, "sample", side_effect=[(500, d, 200, "E2D3", 0) for d in (4, 5, 5, 4)]) as run:
+                bench.benchmark("old", 12, 500, 2, timed=True)
+            self.assertEqual([call.args[0] for call in run.call_args_list],
+                             ["old", bench.CURRENT, bench.CURRENT, "old"])
