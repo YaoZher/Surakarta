@@ -1,6 +1,7 @@
 """Estimate practical search depth on two positions without starting a game."""
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 import threading
 
@@ -15,6 +16,20 @@ from engine.search import Searcher, SearchLimits
 _MIDDLEGAME = BoardState.from_rows(
     ["BBB..B", ".BBB..", ".BB...", "R...R.", "RRR..R", ".R.RRR"], Color.RED,
 )
+
+
+def _samples(time_ms: int, total_ms: int) -> Iterator[tuple[BoardState, SearchLimits]]:
+    # Each sample assumes a fresh balance. Never start a player's clock.
+    clock = TotalClock(initial_ms=total_ms) if total_ms else None
+    for board in (BoardState.initial(), _MIDDLEGAME):
+        budget = clock.budget_for_position(board, time_ms) if clock else time_ms
+        yield board, SearchLimits(max_depth=DEPTH_OPTIONS[-1], time_ms=budget)
+
+
+def estimated_probe_ms(settings: AISettings) -> float:
+    """Preview both phase-adjusted budgets. Search applies the adjustment itself."""
+    return sum(limits.effective_time_ms(board)
+               for board, limits in _samples(settings.time_ms, settings.total_time_ms))
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,7 +47,7 @@ class DepthProbe(threading.Thread):
 
     def __init__(self, settings: AISettings):
         super().__init__(name="Surakarta depth probe", daemon=True)
-        self.budget_ms = min(settings.time_ms, 1_500)
+        self.budget_ms = settings.time_ms
         self._total_ms = settings.total_time_ms
         self._profile = settings.eval_profile
         self._cancelled = threading.Event()
@@ -49,14 +64,10 @@ class DepthProbe(threading.Thread):
     def run(self) -> None:
         try:
             weights = get_eval_weights(self._profile)
-            # Each sample assumes a fresh balance. Never start a player's clock.
-            clock = TotalClock(initial_ms=self._total_ms) if self._total_ms else None
             depths = []
-            for board in (BoardState.initial(), _MIDDLEGAME):
+            for board, limits in _samples(self.budget_ms, self._total_ms):
                 if self._cancelled.is_set():
                     return
-                budget = clock.budget_for_position(board, self.budget_ms) if clock else self.budget_ms
-                limits = SearchLimits(max_depth=DEPTH_OPTIONS[-1], time_ms=budget)
                 # A fresh searcher prevents the probe from changing a player's
                 # transposition table, search statistics or game clock.
                 searcher = Searcher(eval_weights=weights, cancelled=self._cancelled.is_set)

@@ -4,7 +4,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from Class.DepthProbe import DepthProbe, _MIDDLEGAME
+from Class.DepthProbe import DepthProbe, _MIDDLEGAME, estimated_probe_ms
 from Class.Settings import AISettings, DEPTH_OPTIONS
 from engine import BoardState
 from engine.eval_config import get_eval_weights
@@ -37,23 +37,32 @@ class DepthProbeTests(unittest.TestCase):
                 probe.join(timeout=3)
             self.assertFalse(probe.is_alive())
             self.assertFalse(probe.error)
-            self.assertEqual(probe.budget_ms, 1500)
+            self.assertEqual(probe.budget_ms, 10_000)
             self.assertEqual(probe.result.depths, depths)
             self.assertEqual(probe.result.depth, min(depths))
             first, second = search.call_args_list
             self.assertIsNot(first.args[0], second.args[0])
-            for call, expected in zip((first, second), (BoardState.initial(), _MIDDLEGAME)):
+            for call, expected, budget in ((first, BoardState.initial(), 9204), (second, _MIDDLEGAME, 10_000)):
                 searcher, board, limits = call.args
                 self.assertEqual(searcher.eval_weights, get_eval_weights("solid"))
                 self.assertEqual(board, expected)
-                self.assertEqual(limits.time_ms, 1500)
+                self.assertEqual(limits.time_ms, budget)
                 self.assertEqual(limits.max_depth, DEPTH_OPTIONS[-1])
 
-    def test_short_total_clock_reduces_each_samples_budget(self):
-        for total, expected in ((60_000, [613, 739]), (0, [1500, 1500])):
-            probe = DepthProbe(AISettings(time_ms=5000, total_time_ms=total))
+    def test_preview_and_search_share_live_budgets_without_double_phase_adjustment(self):
+        for per_move, total, expected, estimate in (
+            (5000, 60_000, [613, 739], 1352),
+            (5000, 900_000, [5000, 5000], 8000),
+            (10_000, 900_000, [9204, 10_000], 15522.4),
+            (20_000, 0, [20_000, 20_000], 32_000),
+            (100, 0, [100, 100], 200),
+        ):
+            settings = AISettings(time_ms=per_move, total_time_ms=total)
+            probe = DepthProbe(settings)
             with patch.object(Searcher, "search", autospec=True,
                               return_value=SearchResult(None, 0, 2, 5, 10, True)) as search:
+                self.assertAlmostEqual(estimated_probe_ms(settings), estimate)
+                search.assert_not_called()
                 probe.run()
             self.assertEqual([c.args[2].time_ms for c in search.call_args_list], expected)
 
