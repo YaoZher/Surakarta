@@ -36,8 +36,18 @@ def _quiet_table(start: Coord):
     return start, mask, choices
 
 
-_QUIET_TABLES = tuple(_quiet_table(divmod(i, 6)) for i in range(36))
+def _group_by_row(squares):
+    """For each six-bit row, collect the entries of its occupied sources."""
+    rows = []
+    for offset in range(0, 36, 6):
+        choices = [()]
+        for entries in squares[offset:offset + 6]:
+            choices += [previous + entries for previous in choices]
+        rows.append(tuple(choices))
+    return tuple(rows)
 
+
+_QUIET_ROWS = _group_by_row([(_quiet_table(divmod(i, 6)),) for i in range(36)])
 
 INNER_LOOP: tuple[Coord, ...] = (
     (0, 1), (1, 1), (2, 1), (3, 1), (4, 1), (5, 1),
@@ -131,7 +141,7 @@ def _build_rays():
     return tuple(tuple(group) for group in rays)
 
 
-_CAPTURE_RAYS = _build_rays()
+_CAPTURE_ROWS = _group_by_row(_build_rays())
 
 
 def generate_legal_moves(board: BoardState, color: Color) -> list[Move]:
@@ -149,14 +159,13 @@ def _cached_legal_moves(own: int, enemy: int) -> tuple[Move, ...]:
     captures = iter(_cached_legal_captures(own, enemy))
     capture = next(captures, None)
     moves: list[Move] = []
-    while own:
-        source = own & -own
-        own ^= source
-        start, mask, choices = _QUIET_TABLES[source.bit_length() - 1]
-        moves.extend(choices[occupied & mask])
-        while capture and capture.start == start:
-            moves.append(capture)
-            capture = next(captures, None)
+    for row in _QUIET_ROWS:
+        for start, mask, choices in row[own & 63]:
+            moves.extend(choices[occupied & mask])
+            while capture and capture.start == start:
+                moves.append(capture)
+                capture = next(captures, None)
+        own >>= 6
     return tuple(moves)
 
 
@@ -176,10 +185,8 @@ def generate_legal_captures(board: BoardState, color: Color) -> list[Move]:
 def _cached_legal_captures(own: int, enemy: int) -> tuple[Move, ...]:
     occupied = own | enemy
     found = {}
-    while own:
-        source = own & -own
-        own ^= source
-        for blockers, ray in _CAPTURE_RAYS[source.bit_length() - 1]:
+    for row in _CAPTURE_ROWS:
+        for blockers, ray in row[own & 63]:
             if blockers & occupied:
                 continue
             for bit, move in ray:
@@ -188,7 +195,8 @@ def _cached_legal_captures(own: int, enemy: int) -> tuple[Move, ...]:
                         # Crossings can reach the same target via several arcs.
                         found[move.start, move.end] = move
                     break
-    return tuple(found[key] for key in sorted(found))
+        own >>= 6
+    return tuple(found[key] for key in sorted(found)) if found else ()
 
 
 def capture_cache_info():
