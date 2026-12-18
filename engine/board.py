@@ -161,7 +161,10 @@ class BoardState:
             return Outcome(Color.RED if self.red_bits else None, "no_pieces")
         if not self.red_bits:
             return Outcome(Color.BLACK, "no_pieces")
-        if not self.legal_moves():
+        from .rules import has_quiet_move
+
+        empty = BOARD_MASK ^ (self.black_bits | self.red_bits)
+        if not has_quiet_move(self.bits(self.side_to_move), empty) and not self.legal_captures():
             return Outcome(opponent(self.side_to_move), "no_legal_moves")
         if occurrences >= 3:
             return Outcome(None, "threefold_repetition")

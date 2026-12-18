@@ -8,6 +8,20 @@ from networking.server import Player, Room, RoomService
 
 
 class OutcomeTests(unittest.TestCase):
+    def test_capture_alone_can_prevent_lockout(self):
+        board = BoardState.from_rows(["RBRRRR"] + ["RRRRRR"] * 5, Color.BLACK)
+        self.assertTrue(board.legal_captures())
+        self.assertEqual(board.legal_moves(), board.legal_captures())
+        self.assertIsNone(board.outcome())
+        self.assertEqual(board.outcome(occurrences=3), Outcome(None, "threefold_repetition"))
+
+    def test_quiet_moves_cannot_wrap_across_a_file_boundary(self):
+        # F1 is blocked and A2 is empty. Only opening E2 should restore a move.
+        for row2, blocked in (("....RR", True), (".....R", False)):
+            board = BoardState.from_rows(["....RB", row2] + ["......"] * 4, Color.BLACK)
+            self.assertEqual(not board.legal_moves(), blocked)
+            self.assertEqual(board.is_terminal(), blocked)
+
     def test_blocked_player_loses_before_draw_rules(self):
         board = BoardState.from_rows(["BR....", "RR...."] + ["......"] * 4, Color.BLACK)
         self.assertFalse(board.legal_moves())

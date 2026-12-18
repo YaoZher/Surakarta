@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from .board import BoardState, Color, SQUARE_BITS, opponent
+from .board import BOARD_MASK, SQUARE_BITS, BoardState, Color, opponent
 from .move import Coord, Move
 
 
@@ -48,6 +48,17 @@ def _group_by_row(squares):
 
 
 _QUIET_ROWS = _group_by_row([(_quiet_table(divmod(i, 6)),) for i in range(36)])
+
+# Mask the edge columns before shifting so F1 never becomes adjacent to A2.
+_CAN_MOVE_LEFT = BOARD_MASK ^ sum(row[0] for row in SQUARE_BITS)
+_CAN_MOVE_RIGHT = BOARD_MASK ^ sum(row[5] for row in SQUARE_BITS)
+
+
+def has_quiet_move(own: int, empty: int) -> bool:
+    """Spread one column, then one row, to test all eight neighbors at once."""
+    band = own | ((own & _CAN_MOVE_LEFT) >> 1) | ((own & _CAN_MOVE_RIGHT) << 1)
+    return bool((band | (band >> 6) | (band << 6)) & empty)
+
 
 INNER_LOOP: tuple[Coord, ...] = (
     (0, 1), (1, 1), (2, 1), (3, 1), (4, 1), (5, 1),
