@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from .board import BoardState, Color, opponent
+from .board import BoardState, Color, SQUARE_BITS, opponent
 from .move import Coord, Move
 
 
@@ -18,13 +18,25 @@ QUIET_DIRECTIONS: tuple[Coord, ...] = (
 )
 
 
-_NEIGHBORS = {}
-for _r in range(6):
-    for _c in range(6):
-        _NEIGHBORS[_r, _c] = tuple(
-            Move((_r, _c), (_r + dr, _c + dc)) for dr, dc in QUIET_DIRECTIONS
-            if 0 <= _r + dr < 6 and 0 <= _c + dc < 6
-        )
+def _quiet_table(start: Coord):
+    """Map each possible pattern of occupied neighbors to ordered quiet moves."""
+    r, c = start
+    mask = 0
+    choices = {0: ()}
+    for dr, dc in QUIET_DIRECTIONS:
+        row, col = r + dr, c + dc
+        if 0 <= row < 6 and 0 <= col < 6:
+            bit = SQUARE_BITS[row][col]
+            mask |= bit
+            move = Move(start, (row, col))
+            # Build both cases for this neighbor, preserving direction order.
+            blocked = {key | bit: moves for key, moves in choices.items()}
+            choices = {key: moves + (move,) for key, moves in choices.items()}
+            choices.update(blocked)
+    return start, mask, choices
+
+
+_QUIET_TABLES = tuple(_quiet_table(divmod(i, 6)) for i in range(36))
 
 
 INNER_LOOP: tuple[Coord, ...] = (
@@ -95,54 +107,53 @@ CAPTURE_TARGETS: dict[Coord, tuple[Coord, ...]] = {
 # Each route stops at its first occupied square. A pre-arc blocker stops
 # the ray too, but cannot be captured. The start becomes vacant in transit.
 def _build_rays():
-    rays = {}
+    """Combine the straight approach to the first arc into one blocker mask."""
+    rays = [[] for _ in range(36)]
     for loop in CAPTURE_LOOPS:
         for index, start in enumerate(loop):
             if not in_bounds(start):
                 continue
             for step in (-1, 1):
                 arc = False
+                blockers = 0
                 ray = []
                 for distance in range(1, len(loop)):
                     end = loop[(index + step * distance) % len(loop)]
                     if not in_bounds(end):
                         arc = True
                     elif end != start:
-                        ray.append((*end, Move(start, end, True) if arc else None))
-                rays.setdefault(start, []).append(tuple(ray))
-    return tuple((*start, tuple(rays[start])) for start in sorted(rays))
+                        bit = SQUARE_BITS[end[0]][end[1]]
+                        if arc:
+                            ray.append((bit, Move(start, end, True)))
+                        else:
+                            blockers |= bit
+                rays[6 * start[0] + start[1]].append((blockers, tuple(ray)))
+    return tuple(tuple(group) for group in rays)
 
 
 _CAPTURE_RAYS = _build_rays()
 
 
 def generate_legal_moves(board: BoardState, color: Color) -> list[Move]:
-    if color not in (Color.BLACK, Color.RED):
-        return []
-    return list(_cached_legal_moves(board.cells, color))
+    if color == Color.BLACK:
+        return list(_cached_legal_moves(board.black_bits, board.red_bits))
+    if color == Color.RED:
+        return list(_cached_legal_moves(board.red_bits, board.black_bits))
+    return []
 
 
 @lru_cache(maxsize=RULE_CACHE_SIZE)
-def _cached_legal_moves(
-    cells: tuple[tuple[Color, ...], ...], color: Color
-) -> tuple[Move, ...]:
-    """Cache the complete move list for a position and side.
-
-    ``BoardState`` is immutable and move legality depends only on ``cells``
-    and ``color``.  Keeping the cached result as a tuple prevents callers from
-    mutating the shared value while still returning the historical list API.
-    This is especially important because evaluation asks for both sides'
-    legal moves at most leaves of the search tree.
-    """
-    captures = iter(_cached_legal_captures(cells, color))
+def _cached_legal_moves(own: int, enemy: int) -> tuple[Move, ...]:
+    """Visit pieces in row-major order, appending captures after quiet moves."""
+    occupied = own | enemy
+    captures = iter(_cached_legal_captures(own, enemy))
     capture = next(captures, None)
     moves: list[Move] = []
-    for start, neighbors in _NEIGHBORS.items():
-        if cells[start[0]][start[1]] != color:
-            continue
-        for move in neighbors:
-            if not cells[move.end[0]][move.end[1]]:
-                moves.append(move)
+    while own:
+        source = own & -own
+        own ^= source
+        start, mask, choices = _QUIET_TABLES[source.bit_length() - 1]
+        moves.extend(choices[occupied & mask])
         while capture and capture.start == start:
             moves.append(capture)
             capture = next(captures, None)
@@ -154,23 +165,26 @@ def legal_moves_cache_info():
 
 
 def generate_legal_captures(board: BoardState, color: Color) -> list[Move]:
-    if color not in (Color.BLACK, Color.RED):
-        return []
-    return list(_cached_legal_captures(board.cells, color))
+    if color == Color.BLACK:
+        return list(_cached_legal_captures(board.black_bits, board.red_bits))
+    if color == Color.RED:
+        return list(_cached_legal_captures(board.red_bits, board.black_bits))
+    return []
 
 
 @lru_cache(maxsize=RULE_CACHE_SIZE)
-def _cached_legal_captures(cells: tuple[tuple[Color, ...], ...], color: Color) -> tuple[Move, ...]:
-    enemy = opponent(color)
+def _cached_legal_captures(own: int, enemy: int) -> tuple[Move, ...]:
+    occupied = own | enemy
     found = {}
-    for row, col, rays in _CAPTURE_RAYS:
-        if cells[row][col] != color:
-            continue
-        for ray in rays:
-            for r, c, move in ray:
-                piece = cells[r][c]
-                if piece:
-                    if piece == enemy and move is not None:
+    while own:
+        source = own & -own
+        own ^= source
+        for blockers, ray in _CAPTURE_RAYS[source.bit_length() - 1]:
+            if blockers & occupied:
+                continue
+            for bit, move in ray:
+                if bit & occupied:
+                    if bit & enemy:
                         # Crossings can reach the same target via several arcs.
                         found[move.start, move.end] = move
                     break
