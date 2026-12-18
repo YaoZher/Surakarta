@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from .board import BoardState, Color, opponent
+from .board import BOARD_MASK, BoardState, Color, opponent
 from .eval_config import DEFAULT_EVAL_WEIGHTS, EvalWeights
 from .move import Move
+from .rules import quiet_move_count
 
 WIN_SCORE = 1_000_000
 
@@ -95,15 +96,26 @@ def evaluate(
         weights.own_piece_under_threat + weights.enemy_piece_under_threat
     ) // 2
 
-    material = board.count(color) - board.count(enemy)
+    own_bits, enemy_bits = board.bits(color), board.bits(enemy)
+    own_count, enemy_count = own_bits.bit_count(), enemy_bits.bit_count()
+    material = own_count - enemy_count
     score = material * weights.piece_value
 
-    my_moves = board.legal_moves(color) if my_moves is None else my_moves
-    enemy_moves = board.legal_moves(enemy) if enemy_moves is None else enemy_moves
-    my_captures = [move for move in my_moves if move.is_capture]
-    enemy_captures = [move for move in enemy_moves if move.is_capture]
-
-    score += (len(my_moves) - len(enemy_moves)) * weights.mobility
+    empty = BOARD_MASK ^ (own_bits | enemy_bits)
+    if my_moves is None:
+        my_captures = board.legal_captures(color)
+        my_mobility = quiet_move_count(own_bits, empty) + len(my_captures)
+    else:
+        my_captures = [move for move in my_moves if move.is_capture]
+        my_mobility = len(my_moves)
+    if enemy_moves is None:
+        enemy_captures = board.legal_captures(enemy)
+        enemy_mobility = quiet_move_count(enemy_bits, empty) + len(enemy_captures)
+    else:
+        enemy_captures = [move for move in enemy_moves if move.is_capture]
+        enemy_mobility = len(enemy_moves)
+    mobility_delta = my_mobility - enemy_mobility
+    score += mobility_delta * weights.mobility
     capture_delta = len(my_captures) - len(enemy_captures)
     score += capture_delta * (capture_weight + attack_boost * capture_attack_weight)
 
@@ -131,11 +143,11 @@ def evaluate(
             if coord in my_targets and piece == enemy:
                 score += threatened_piece_weight
 
-    if board.count(color) <= 3 or board.count(enemy) <= 3:
+    if own_count <= 3 or enemy_count <= 3:
         score += material * weights.endgame_material
-        score += (len(my_captures) - len(enemy_captures)) * weights.endgame_capture_delta
+        score += capture_delta * weights.endgame_capture_delta
     if no_capture_plies >= 40:
-        score += (len(my_moves) - len(enemy_moves)) * weights.long_no_capture_mobility
+        score += mobility_delta * weights.long_no_capture_mobility
         score += target_delta * weights.long_no_capture_target
 
     # A repeated position is a draw condition, not an advantage for the side

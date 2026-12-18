@@ -60,6 +60,17 @@ def has_quiet_move(own: int, empty: int) -> bool:
     return bool((band | (band >> 6) | (band << 6)) & empty)
 
 
+def quiet_move_count(own: int, empty: int) -> int:
+    """Count each direction separately: two pieces can reach the same square."""
+    left = (own & _CAN_MOVE_LEFT) >> 1
+    right = (own & _CAN_MOVE_RIGHT) << 1
+    up = empty >> 6
+    down = empty << 6
+    return ((left & empty).bit_count() + (right & empty).bit_count()
+            + (left & up).bit_count() + (own & up).bit_count() + (right & up).bit_count()
+            + (left & down).bit_count() + (own & down).bit_count() + (right & down).bit_count())
+
+
 INNER_LOOP: tuple[Coord, ...] = (
     (0, 1), (1, 1), (2, 1), (3, 1), (4, 1), (5, 1),
     (6, 0), (5, -1),

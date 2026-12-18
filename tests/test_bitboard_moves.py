@@ -3,7 +3,8 @@ from itertools import permutations, product
 import unittest
 
 from engine import BoardState, Color, Move, opponent
-from engine.rules import QUIET_DIRECTIONS, can_capture, find_capture_route, in_bounds
+from engine.rules import (QUIET_DIRECTIONS, can_capture, find_capture_route, has_quiet_move,
+                          in_bounds, quiet_move_count)
 
 
 SQUARES = tuple(product(range(6), repeat=2))
@@ -37,6 +38,15 @@ class BitboardMoveTests(unittest.TestCase):
         self.assertEqual(board.legal_moves(Color.RED), list(reference_moves(board, Color.RED)))
         self.assertEqual(board.legal_moves(Color.EMPTY), [])
         self.assertEqual(board.legal_captures(Color.EMPTY), [])
+
+    def test_bit_shifts_respect_all_board_edges_and_count_shared_destinations(self):
+        for start, end in permutations(SQUARES, 2):
+            own = 1 << (start[0] * 6 + start[1])
+            empty = 1 << (end[0] * 6 + end[1])
+            adjacent = (end[0] - start[0], end[1] - start[1]) in QUIET_DIRECTIONS
+            self.assertEqual(has_quiet_move(own, empty), adjacent)
+            self.assertEqual(quiet_move_count(own, empty), int(adjacent))
+        self.assertEqual(quiet_move_count(0b101, 0b010), 2)
 
     def test_every_two_piece_layout(self):
         # Several routes may pass through a crossing or reach the same target.

@@ -2,8 +2,8 @@ from dataclasses import replace
 import unittest
 from unittest.mock import patch
 
-from engine import BoardState, Color
-from engine.eval_config import get_eval_weights
+from engine import BoardState, Color, opponent
+from engine.eval_config import EVAL_PROFILES, get_eval_weights
 from engine.evaluate import evaluate
 from engine.search import Searcher, SearchLimits
 from engine.zobrist import hash_board
@@ -12,6 +12,21 @@ from engine.zobrist import hash_board
 class EvaluationTests(unittest.TestCase):
     board = BoardState.from_rows(
         ["BBB..B", ".BBB..", ".BB...", "R...R.", "RRR..R", ".R.RRR"], Color.RED)
+
+    def test_bit_mobility_agrees_with_supplied_legal_moves(self):
+        for board in (self.board, BoardState.initial(),
+                      BoardState.from_rows(["B.B.R.", ".....R"] + ["......"] * 4, Color.BLACK)):
+            for side in (Color.BLACK, Color.RED):
+                moves = board.legal_moves(side)
+                replies = board.legal_moves(opponent(side))
+                for weights in EVAL_PROFILES.values():
+                    for quiet in (0, 39, 40, 80):
+                        expected = evaluate(board, side, weights=weights, no_capture_plies=quiet,
+                                            my_moves=moves, enemy_moves=replies)
+                        self.assertEqual(evaluate(board, side, weights=weights, no_capture_plies=quiet),
+                                         expected)
+                        self.assertEqual(evaluate(board, side, weights=weights, no_capture_plies=quiet,
+                                                  my_moves=moves), expected)
 
     def test_leaf_cache_separates_sides_profiles_and_quiet_counts(self):
         with patch("engine.search.evaluate", wraps=evaluate) as score:
