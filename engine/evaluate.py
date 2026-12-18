@@ -5,7 +5,7 @@ from functools import lru_cache
 from .board import BOARD_MASK, BoardState, Color, opponent
 from .eval_config import DEFAULT_EVAL_WEIGHTS, EvalWeights
 from .move import Move
-from .rules import quiet_move_count
+from .rules import in_bounds, quiet_move_count
 
 WIN_SCORE = 1_000_000
 
@@ -49,6 +49,25 @@ OUTER_RING = {(row, col) for row in (2, 3) for col in range(6)} | {
 CENTER = {(2, 2), (2, 3), (3, 2), (3, 3)}
 
 
+@lru_cache(maxsize=32)
+def _position_rows(blend: int, inner: int, outer: int, center: int) -> tuple[tuple[int, ...], ...]:
+    """Position and control points for the 64 possible six-bit rows per side."""
+    tables = []
+    for r, values in enumerate(blended_position_values(blend)):
+        totals = [0]
+        for c, value in enumerate(values):
+            if (r, c) in INNER_RING:
+                value += inner
+            if (r, c) in OUTER_RING:
+                value += outer
+            if (r, c) in CENTER:
+                value += center
+            # Setting bit c adds this square to every subset of columns 0..c-1.
+            totals += [before + value for before in totals]
+        tables.append(tuple(totals))
+    return tuple(tables)
+
+
 def terminal_score(
     board: BoardState, ply: int = 0, *, occurrences: int = 1,
     no_capture_plies: int = 0, no_capture_limit: int = 80,
@@ -85,7 +104,8 @@ def evaluate(
     color = board.side_to_move if perspective is None else perspective
     enemy = opponent(color)
     attack_boost = min(max(no_capture_plies, 0), 80)
-    position_values = blended_position_values(weights.paper_position_blend)
+    position_rows = _position_rows(weights.paper_position_blend, weights.inner_ring_control,
+                                   weights.outer_ring_control, weights.center_control)
 
     capture_weight = (weights.capture_opportunity + weights.enemy_capture_threat) // 2
     capture_attack_weight = (
@@ -124,24 +144,19 @@ def evaluate(
     target_delta = len(my_targets) - len(enemy_targets)
     score += target_delta * (target_weight + attack_boost * weights.target_attack_boost)
 
-    for row in range(6):
-        for col in range(6):
-            piece = board.cells[row][col]
-            if piece == Color.EMPTY:
-                continue
-            sign = 1 if piece == color else -1
-            coord = (row, col)
-            score += sign * position_values[row][col]
-            if coord in INNER_RING:
-                score += sign * weights.inner_ring_control
-            if coord in OUTER_RING:
-                score += sign * weights.outer_ring_control
-            if coord in CENTER:
-                score += sign * weights.center_control
-            if coord in enemy_targets and piece == color:
-                score -= threatened_piece_weight
-            if coord in my_targets and piece == enemy:
-                score += threatened_piece_weight
+    # Legal captures always target the opposing side. Preserve the occupancy
+    # check for callers that supply their own move lists.
+    threatened_delta = target_delta
+    if my_moves is not None or enemy_moves is not None:
+        threatened_delta = (
+            sum(1 for sq in my_targets if in_bounds(sq) and board.at(sq) == enemy)
+            - sum(1 for sq in enemy_targets if in_bounds(sq) and board.at(sq) == color)
+        )
+    score += threatened_delta * threatened_piece_weight
+    for row in position_rows:
+        score += row[own_bits & 63] - row[enemy_bits & 63]
+        own_bits >>= 6
+        enemy_bits >>= 6
 
     if own_count <= 3 or enemy_count <= 3:
         score += material * weights.endgame_material

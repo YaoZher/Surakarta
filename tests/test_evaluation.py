@@ -4,7 +4,8 @@ from unittest.mock import patch
 
 from engine import BoardState, Color, opponent
 from engine.eval_config import EVAL_PROFILES, get_eval_weights
-from engine.evaluate import evaluate
+from engine.evaluate import (CENTER, INNER_RING, OUTER_RING, _position_rows,
+                             blended_position_values, evaluate)
 from engine.search import Searcher, SearchLimits
 from engine.zobrist import hash_board
 
@@ -12,6 +13,20 @@ from engine.zobrist import hash_board
 class EvaluationTests(unittest.TestCase):
     board = BoardState.from_rows(
         ["BBB..B", ".BBB..", ".BB...", "R...R.", "RRR..R", ".R.RRR"], Color.RED)
+
+    def test_all_six_bit_row_scores_match_individual_square_weights(self):
+        for w in EVAL_PROFILES.values():
+            base = blended_position_values(w.paper_position_blend)
+            rows = _position_rows(w.paper_position_blend, w.inner_ring_control,
+                                  w.outer_ring_control, w.center_control)
+            for r in range(6):
+                for mask in range(64):
+                    squares = {(r, c) for c in range(6) if mask & (1 << c)}
+                    expected = (sum(base[r][c] for _, c in squares)
+                                + len(squares & INNER_RING) * w.inner_ring_control
+                                + len(squares & OUTER_RING) * w.outer_ring_control
+                                + len(squares & CENTER) * w.center_control)
+                    self.assertEqual(rows[r][mask], expected)
 
     def test_bit_mobility_agrees_with_supplied_legal_moves(self):
         for board in (self.board, BoardState.initial(),
