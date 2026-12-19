@@ -2,7 +2,7 @@
 
 基于 Python 和 Pygame 的苏拉卡尔塔棋程序，支持人机对战、同机双人、游戏内置局域网房间，以及通过独立服务端进行在线 PvP。联网首版使用昵称和房间码，无需账号。
 
-应用版本 `2026-12-18-bitboard-preview` 支持中文和阿拉伯语，可按本机实测结果设置 AI 推演深度。联网对局支持双方准备、服务器走法校验、断线续接和棋谱导出。
+应用版本 `2026-12-19-tt-preview` 支持中文和阿拉伯语，可按本机实测结果设置 AI 推演深度。联网对局支持双方准备、服务器走法校验、断线续接和棋谱导出。
 
 策略版本 `2026-12-15-paper-S6-candidate` 是**论文策略试验候选版**，版本状态为 `experimental_not_promoted`，尚未通过正式比赛预算的棋力确认。版本信息与核心引擎文件校验值见 [VERSION.json](VERSION.json)。
 
@@ -140,10 +140,14 @@ $env:SURAKARTA_PAPER_OPENING_ORDERING = "0"
 
 引擎先计算候选走法的得分上界，按需检查对手的反吃，剪枝后跳过不再需要的候选。每个搜索器独立缓存最近的静态估值，重复判和及终局判断仍逐局面执行。
 
-可用 [tools/ai_benchmark.py](tools/ai_benchmark.py) 比较两个本地版本。以下命令中的 `../old/engine` 应指向可信的旧版引擎目录，例如引入位棋盘前的 `2caf378`。第一条交替运行新旧版本，校验六个局面的完成深度、走法、得分及节点数，并汇总各局面用时中位数。第二条将每步预算设为 500 毫秒，观察实际完成深度。两项都关闭残局额外加深。
+置换表只在剩余搜索深度相同时复用分数和上下界。调低深度后，深搜走法仍可用于排序。查表时会核对双方占位、行棋方、距根节点的步数和连续未吃子步数。对局历史、判和上限或估值参数变化时，搜索器清空旧表。
+
+吃子后，搜索分支中吃子前的局面不会再次出现。对未吃子的分支，只有在剩余深度不超过 3 层、没有开启防守延伸且能排除历史对三次重复的影响时，才允许不同路线共享评分。实际判和仍会检查对局历史和搜索路线。
+
+可用 [tools/ai_benchmark.py](tools/ai_benchmark.py) 比较两个本地版本。将 `../old/engine` 指向可信的旧版引擎目录，例如置换表优化前的 `b297557`。工具交替运行新旧版本，关闭残局额外加深。定深测试默认要求六个局面的完成深度、走法、得分和节点数都一致。对比置换表优化时，加上 `--allow-node-changes` 允许节点数变化，仍严格检查前三项。第二条命令将每步预算设为 500 毫秒，观察实际完成深度。
 
 ```sh
-python -B tools/ai_benchmark.py --baseline ../old/engine --depth 4 --repeats 4
+python -B tools/ai_benchmark.py --baseline ../old/engine --depth 5 --repeats 4 --allow-node-changes
 python -B tools/ai_benchmark.py --baseline ../old/engine --timed --depth 12 --time-ms 500 --repeats 3
 ```
 
