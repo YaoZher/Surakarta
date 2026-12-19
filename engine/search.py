@@ -371,7 +371,8 @@ class Searcher:
         best_score = -INF
         best_move: Move | None = None
         key = self._tt_key(board, limits.no_capture_plies)
-        tt_move = self.table.get(key).best_move if key in self.table else None
+        entry = self.table.get(key) if self.table_limit > 0 else None
+        tt_move = entry.best_move if entry else None
         alpha_original = alpha
 
         path_history = (hash_board(board),)
@@ -463,11 +464,15 @@ class Searcher:
             )
 
         key = self._tt_key(board, no_capture_plies, path_history, board_hash)
-        entry = self.table.get(key)
-        self.stats.tt_probes += 1
+        entry = None
+        if self.table_limit > 0:
+            entry = self.table.get(key)
+            self.stats.tt_probes += 1
         alpha_original = alpha
         tt_move = entry.best_move if entry else None
-        if entry and entry.depth >= depth:
+        # A deeper iteration may suggest a useful move but its score and
+        # bounds do not describe the horizon the player actually selected.
+        if entry and entry.depth == depth:
             self.stats.tt_hits += 1
             if entry.flag == EXACT:
                 return entry.score
