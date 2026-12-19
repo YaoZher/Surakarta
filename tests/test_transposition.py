@@ -3,8 +3,17 @@ import unittest
 
 from engine import BoardState, Color
 from engine.eval_config import get_eval_weights
-from engine.search import Searcher, SearchLimits
+from engine.search import INF, Searcher, SearchLimits
 from engine.zobrist import hash_board
+from tools.ai_match import notation
+
+
+def play(board, line):
+    history = []
+    for token in line.split():
+        history.append(hash_board(board))
+        board = board.apply(next(m for m in board.legal_moves() if notation(m) == token))
+    return board, tuple(history)
 
 
 def engine(**kwargs):
@@ -13,6 +22,42 @@ def engine(**kwargs):
 
 
 class TranspositionTests(unittest.TestCase):
+    def test_distance_side_and_quiet_count_are_part_of_the_key(self):
+        board = BoardState.initial()
+        red = BoardState.from_rows(board.to_rows(), Color.RED)
+        key = Searcher._tt_key(board, 0, ply=1)
+        self.assertNotEqual(key, Searcher._tt_key(board, 0, ply=3))
+        self.assertNotEqual(key, Searcher._tt_key(red, 0, ply=1))
+        self.assertNotEqual(key, Searcher._tt_key(board, 79, ply=1))
+
+    def test_capture_resets_only_the_search_ancestors(self):
+        board = BoardState.from_rows(
+            ["BBB..B", ".BBB..", ".BB...", "R...R.", "RRR..R", ".R.RRR"], Color.RED)
+        ai = engine()
+        ai.search(board, SearchLimits(2, 10000, no_capture_plies=9))
+        capture = board.legal_captures()[0]
+        child = board.apply(capture)
+        self.assertIn(ai._tt_key(child, 0, ply=1), ai.table)
+        self.assertNotIn(ai._tt_key(child, 0, (hash_board(board),), ply=1), ai.table)
+
+    def test_only_one_history_of_the_same_board_allows_a_draw(self):
+        # A1-A2 is forced. It either completes a threefold or loses the
+        # last piece, depending on the route Red took from E6 to D5.
+        start = BoardState.from_rows(
+            [".R....", "BR....", "......", "......", "....R.", "......"], Color.RED)
+        root, real = play(start, "E5E6")
+        a, draw = play(root, "A2A1 E6E5 A1A2 E5D5 A2A1 D5E5")
+        b, loss = play(root, "A2A1 E6D6 A1A2 D6D5 A2A1 D5E5")
+        self.assertEqual(a, b)
+        self.assertEqual(len(a.legal_moves()), 1)
+        limits = SearchLimits(1, 10000, full_history=real, no_capture_plies=1, endgame_bonus=False)
+        for paths in ((draw, loss), (loss, draw)):
+            ai = engine()
+            ai.search(root, limits)
+            scores = {h: ai._negamax(a, 1, -INF, INF, 6, float("inf"), 7, h, limits) for h in paths}
+            self.assertEqual(scores[draw], 0)
+            self.assertLess(scores[loss], -900000)
+
     def test_lowering_depth_cannot_reuse_the_deeper_score(self):
         positions = (BoardState.initial(), BoardState.from_rows(
             ["BBB.BB", "B.BB.B", "B.RB.B", "......", ".RRR.R", "RRRRRR"], Color.BLACK))

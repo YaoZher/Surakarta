@@ -149,6 +149,10 @@ class TTEntry:
     best_move: Move | None
 
 
+# Position, side, distance from root, quiet plies, relevant ancestors.
+TTKey = tuple[int, int, Color, int, int, tuple[int, ...]]
+
+
 class SearchTimeout(Exception):
     pass
 
@@ -177,7 +181,7 @@ def _configured_reply_capture_penalty_scale() -> float:
 
 @dataclass
 class Searcher:
-    table: dict[int, TTEntry] = field(default_factory=dict)
+    table: dict[TTKey, TTEntry] = field(default_factory=dict)
     history: dict[Move, int] = field(default_factory=dict)
     stats: SearchStats = field(default_factory=SearchStats)
     killers: dict[int, tuple[Move, ...]] = field(default_factory=dict)
@@ -343,23 +347,14 @@ class Searcher:
     #  Root search (with PVS)
     # ─────────────────────────────────────────────────────────────
 
+    @staticmethod
     def _tt_key(
-        self,
-        board: BoardState,
-        no_capture_plies: int,
-        path_history: tuple[int, ...] = (),
-        board_hash: int | None = None,
-    ) -> int:
-        """Build a TT key for all state that can affect a returned score.
-
-        Repetition is path-dependent.  Including the exact ancestor sequence
-        prevents a score from a non-repeating path being reused on a path that
-        is one move away from a threefold draw.  The default empty sequence
-        keeps the small public helper/tests backward compatible.
-        """
-        no_capture_count = max(no_capture_plies, 0)
-        return hash((hash_board(board) if board_hash is None else board_hash, no_capture_count,
-                     path_history))
+        board: BoardState, no_capture_plies: int,
+        path_history: tuple[int, ...] = (), *, ply: int = 0,
+    ) -> TTKey:
+        """Use both bitboards for exact identity. Mate scores depend on ply."""
+        return (board.black_bits, board.red_bits, board.side_to_move,
+                ply, no_capture_plies, path_history)
 
     def _root_search(
         self,
@@ -377,7 +372,7 @@ class Searcher:
         tt_move = entry.best_move if entry else None
         alpha_original = alpha
 
-        path_history = (hash_board(board),)
+        root_history = (hash_board(board),)
         searched = 0
         for move in self._order_moves(
             board,
@@ -391,6 +386,9 @@ class Searcher:
             self._check_time(deadline)
             child = board.apply(move)
             child_no_capture = 0 if move.is_capture else limits.no_capture_plies + 1
+            # After a capture no earlier position can recur, even if the
+            # pieces return to their old squares.
+            path_history = () if move.is_capture else root_history
             if searched == 0:
                 score = -self._negamax(
                     child, depth - 1, -beta, -alpha, 1, deadline,
@@ -465,7 +463,7 @@ class Searcher:
                 limits.no_capture_limit, limits.full_history + path_history,
             )
 
-        key = self._tt_key(board, no_capture_plies, path_history, board_hash)
+        key = self._tt_key(board, no_capture_plies, path_history, ply=ply)
         entry = None
         if self.table_limit > 0:
             entry = self.table.get(key)
@@ -490,25 +488,27 @@ class Searcher:
         moves = board.legal_moves()
 
         searched = 0
+        quiet_history = path_history + (board_hash,)
         for move, child in self._ordered_children(board, moves, tt_move, ply, limits.recent_moves):
             child_no_capture = 0 if move.is_capture else no_capture_plies + 1
+            child_history = () if move.is_capture else quiet_history
             if searched == 0:
                 score = -self._negamax(
                     child, depth - 1, -beta, -alpha, ply + 1, deadline,
-                    child_no_capture, path_history + (board_hash,),
+                    child_no_capture, child_history,
                     limits,
                 )
             else:
                 self.stats.pvs_searches += 1
                 score = -self._negamax(
                     child, depth - 1, -alpha - 1, -alpha, ply + 1, deadline,
-                    child_no_capture, path_history + (board_hash,),
+                    child_no_capture, child_history,
                     limits,
                 )
                 if alpha < score < beta:
                     score = -self._negamax(
                         child, depth - 1, -beta, -score, ply + 1, deadline,
-                        child_no_capture, path_history + (board_hash,),
+                        child_no_capture, child_history,
                         limits,
                     )
             if score > best_score:
@@ -829,7 +829,7 @@ class Searcher:
     #  Transposition table
     # ─────────────────────────────────────────────────────────────
 
-    def _store(self, key: int, entry: TTEntry) -> None:
+    def _store(self, key: TTKey, entry: TTEntry) -> None:
         self.stats.tt_stores += 1
         if self.table_limit <= 0:
             self.stats.tt_rejected += 1
