@@ -4,6 +4,7 @@ import unittest
 from engine import BoardState, Color
 from engine.eval_config import get_eval_weights
 from engine.search import Searcher, SearchLimits
+from engine.zobrist import hash_board
 
 
 def engine(**kwargs):
@@ -35,3 +36,31 @@ class TranspositionTests(unittest.TestCase):
         uncached = ai.search(board, limits)
         self.assertEqual((uncached.tt_hits, uncached.tt_probes), (0, 0))
         self.assertEqual(uncached.score, warm.score)
+        self.assertFalse(ai.table)
+
+    def test_context_change_discards_stale_scores_before_terminal_checks(self):
+        board = BoardState.initial()
+        ai = engine()
+        ai.search(board, SearchLimits(2, 10000))
+        self.assertTrue(ai.table)
+        repeated = (hash_board(board),) * 2
+        draw = ai.search(board, SearchLimits(2, 10000, full_history=repeated))
+        self.assertEqual((draw.move, draw.score), (None, 0))
+        self.assertFalse(ai.table)
+        ai.search(board, SearchLimits(2, 10000))
+        ai.eval_weights = get_eval_weights("solid")
+        ai.search(board, SearchLimits(2, 10000, no_capture_plies=80))
+        self.assertFalse(ai.table)
+
+    def test_restart_retains_same_context_but_obeys_reduced_capacity(self):
+        board = BoardState.initial()
+        ai = engine()
+        limits = SearchLimits(2, 10000)
+        cold = ai.search(board, limits)
+        warm = ai.search(board, limits)
+        self.assertEqual((warm.move, warm.score), (cold.move, cold.score))
+        self.assertGreater(warm.tt_hits, 0)
+        ai.table_limit = 3
+        small = ai.search(board, limits)
+        self.assertEqual(small.score, cold.score)
+        self.assertLessEqual(len(ai.table), 3)

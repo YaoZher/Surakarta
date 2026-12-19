@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import time
+from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -200,7 +201,8 @@ class Searcher:
     paper_opening_ordering: bool = field(default_factory=lambda:
         os.getenv("SURAKARTA_PAPER_OPENING_ORDERING", "0") == "1")
     cancelled: Callable[[], bool] | None = None
-    _tt_context_key: int = field(default=0, init=False, repr=False)
+    _tt_context: tuple | None = field(default=None, init=False, repr=False)
+    _prior_counts: dict[int, int] = field(default_factory=dict, init=False, repr=False)
     _root_opening_bonuses: dict[Move, int] = field(default_factory=dict, init=False, repr=False)
     # Keep leaf scores local to each player/probe. Only static evaluation is
     # path-independent; repetition, terminal and forced-escape checks stay outside.
@@ -212,19 +214,21 @@ class Searcher:
     def search(self, board: BoardState, limits: SearchLimits | None = None) -> SearchResult:
         limits = limits or SearchLimits()
         self.stats = SearchStats()
-        # TT scores are only valid for the same history and no-capture context.
-        # The board hash alone is insufficient because repetition and long-run
-        # pressure are part of the search state even though they are not board
-        # cells.  Hash the immutable context once per root search; the per-node
-        # key below adds the capped no-capture counter.
-        self._tt_context_key = hash((
+        start_time = time.perf_counter()
+        # Entries from another game history or ruleset cannot supply scores.
+        # Keep the table across iterations and restarts of the same search.
+        context = (
             limits.full_history,
             limits.no_capture_limit,
             self.eval_weights,
             self.max_quiescence_depth,
             self.defensive_extension_limit,
             self.reply_capture_penalty_scale,
-        ))
+        )
+        if context != self._tt_context or len(self.table) > self.table_limit:
+            self.table.clear()
+            self._tt_context = context
+            self._prior_counts = Counter(limits.full_history)
 
         # ── Module‑2: age history table (ref: SIA search enhancements) ──
         self._decay_history()
@@ -232,15 +236,13 @@ class Searcher:
         # ── Module‑2: reset killer table each search ──
         self.killers = {}
 
-        start_time = time.perf_counter()
-
         # ── Module‑4: time allocation by game phase (ref: SIA 5s/move experiments) ──
         effective_ms = limits.effective_time_ms(board)
 
         deadline = start_time + max(effective_ms, 1) / 1000.0
 
         terminal = terminal_score(
-            board, occurrences=1 + limits.full_history.count(hash_board(board)),
+            board, occurrences=1 + self._prior_counts.get(hash_board(board), 0),
             no_capture_plies=limits.no_capture_plies, no_capture_limit=limits.no_capture_limit,
         )
         if terminal is not None:
@@ -357,7 +359,7 @@ class Searcher:
         """
         no_capture_count = max(no_capture_plies, 0)
         return hash((hash_board(board) if board_hash is None else board_hash, no_capture_count,
-                     self._tt_context_key, path_history))
+                     path_history))
 
     def _root_search(
         self,
@@ -451,7 +453,7 @@ class Searcher:
 
         board_hash = hash_board(board)
         terminal = terminal_score(
-            board, ply, occurrences=1 + limits.full_history.count(board_hash) + path_history.count(board_hash),
+            board, ply, occurrences=1 + self._prior_counts.get(board_hash, 0) + path_history.count(board_hash),
             no_capture_plies=no_capture_plies, no_capture_limit=limits.no_capture_limit,
         )
         if terminal is not None:
