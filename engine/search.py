@@ -356,6 +356,26 @@ class Searcher:
         return (board.black_bits, board.red_bits, board.side_to_move,
                 ply, no_capture_plies, path_history)
 
+    def _tt_ancestors(
+        self, path: tuple[int, ...], depth: int, occurrences: int,
+    ) -> tuple[int, ...]:
+        """Drop single-visit ancestors only when a third visit is impossible.
+
+        A return to the same board and side takes at least four quiet plies:
+        both players must move and undo a move. A past position visited once
+        needs at least five more plies to occur twice again. Allow three
+        regular plies plus the last-piece escape check. Quiescent captures
+        cannot go back, but experimental quiet extensions require full history.
+        Only the cache key is shortened. Draw checks retain the actual path.
+        """
+        if depth > 3 or self.defensive_extension_limit or occurrences > 1:
+            return path
+        if self._prior_counts and not self._prior_counts.keys().isdisjoint(path):
+            return path
+        if len(set(path)) != len(path):
+            return path
+        return ()
+
     def _root_search(
         self,
         board: BoardState,
@@ -450,8 +470,9 @@ class Searcher:
         self.stats.nodes += 1
 
         board_hash = hash_board(board)
+        occurrences = 1 + self._prior_counts.get(board_hash, 0) + path_history.count(board_hash)
         terminal = terminal_score(
-            board, ply, occurrences=1 + self._prior_counts.get(board_hash, 0) + path_history.count(board_hash),
+            board, ply, occurrences=occurrences,
             no_capture_plies=no_capture_plies, no_capture_limit=limits.no_capture_limit,
         )
         if terminal is not None:
@@ -463,7 +484,10 @@ class Searcher:
                 limits.no_capture_limit, limits.full_history + path_history,
             )
 
-        key = self._tt_key(board, no_capture_plies, path_history, ply=ply)
+        # The first two plies have no independent quiet move permutations.
+        # Keep their ordering hints stable as the iterative horizon grows.
+        ancestors = self._tt_ancestors(path_history, depth, occurrences) if ply >= 3 else path_history
+        key = self._tt_key(board, no_capture_plies, ancestors, ply=ply)
         entry = None
         if self.table_limit > 0:
             entry = self.table.get(key)

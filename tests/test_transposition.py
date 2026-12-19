@@ -3,7 +3,7 @@ import unittest
 
 from engine import BoardState, Color
 from engine.eval_config import get_eval_weights
-from engine.search import INF, Searcher, SearchLimits
+from engine.search import EXACT, INF, LOWER_BOUND, UPPER_BOUND, Searcher, SearchLimits
 from engine.zobrist import hash_board
 from tools.ai_match import notation
 
@@ -22,6 +22,45 @@ def engine(**kwargs):
 
 
 class TranspositionTests(unittest.TestCase):
+    def test_quiet_transposition_skips_the_second_subtree(self):
+        start = BoardState.initial()
+        a, left = play(start, "A2A3 A5A4 F2F3")
+        b, right = play(start, "F2F3 A5A4 A2A3")
+        self.assertEqual(a, b)
+        self.assertNotEqual(left, right)
+        ai = engine()
+        limits = SearchLimits(1, 10000)
+        ai.search(start, limits)
+        score = ai._negamax(a, 2, -INF, INF, 3, float("inf"), 3, left, limits)
+        nodes, hits = ai.stats.nodes, ai.stats.tt_hits
+        cached = ai._negamax(b, 2, -INF, INF, 3, float("inf"), 3, right, limits)
+        self.assertEqual(cached, score)
+        self.assertEqual(ai.stats.nodes, nodes + 1)
+        self.assertEqual(ai.stats.tt_hits, hits + 1)
+
+    def test_only_safe_paths_omit_ancestors(self):
+        ai = engine()
+        simple = (1, 2, 3, 4, 5)
+        repeated = (1, 2, 3, 4, 1)
+        self.assertEqual(ai._tt_ancestors(simple, 3, 1), ())
+        self.assertEqual(ai._tt_ancestors(simple, 4, 1), simple)
+        self.assertEqual(ai._tt_ancestors(simple, 2, 2), simple)
+        self.assertEqual(ai._tt_ancestors(repeated, 1, 1), repeated)
+        ai.defensive_extension_limit = 1
+        self.assertEqual(ai._tt_ancestors(simple, 1, 1), simple)
+
+    def test_window_bounds_do_not_replace_a_full_search(self):
+        board = BoardState.initial()
+        limits = SearchLimits(2, 10000)
+        expected = engine(table_limit=0)._negamax(board, 2, -INF, INF, 0, float("inf"), 0, (), limits)
+        for flag, alpha in ((LOWER_BOUND, expected - 2), (UPPER_BOUND, expected + 1)):
+            ai = engine()
+            ai._negamax(board, 2, alpha, alpha + 1, 0, float("inf"), 0, (), limits)
+            self.assertEqual(ai.table[ai._tt_key(board, 0)].flag, flag)
+            actual = ai._negamax(board, 2, -INF, INF, 0, float("inf"), 0, (), limits)
+            self.assertEqual(actual, expected)
+            self.assertEqual(ai.table[ai._tt_key(board, 0)].score, expected)
+
     def test_distance_side_and_quiet_count_are_part_of_the_key(self):
         board = BoardState.initial()
         red = BoardState.from_rows(board.to_rows(), Color.RED)
