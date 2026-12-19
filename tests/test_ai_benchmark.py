@@ -25,3 +25,17 @@ class BenchmarkTests(unittest.TestCase):
                 bench.benchmark("old", 12, 500, 2, timed=True)
             self.assertEqual([call.args[0] for call in run.call_args_list],
                              ["old", bench.CURRENT, bench.CURRENT, "old"])
+
+    def test_node_reductions_require_opt_in_and_never_hide_score_changes(self):
+        first = (12.0, 4, 200, "E2D3", 17)
+        faster = (10.0, 4, 150, "E2D3", 17)
+        with patch.object(bench, "POSITIONS", {"opening": ()}), patch("sys.stdout", io.StringIO()):
+            with patch.object(bench, "sample", side_effect=[first, faster]):
+                with self.assertRaisesRegex(ValueError, "node count"):
+                    bench.benchmark("old", 4, 1000, 1)
+            with patch.object(bench, "sample", side_effect=[first, faster]):
+                bench.benchmark("old", 4, 1000, 1, allow_node_changes=True)
+            for changed in ((10, 4, 150, "E2D3", 18), (10, 4, 150, "A2B3", 17), (10, 3, 150, "E2D3", 17)):
+                with patch.object(bench, "sample", side_effect=[first, changed]):
+                    with self.assertRaisesRegex(ValueError, "opening"):
+                        bench.benchmark("old", 4, 1000, 1, allow_node_changes=True)

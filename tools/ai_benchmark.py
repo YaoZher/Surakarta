@@ -44,7 +44,7 @@ def sample(path, position, depth, time_ms):
         return elapsed, result.depth, result.nodes, notation(result.move), result.score
 
 
-def benchmark(baseline, depth, time_ms, repeats, timed=False):
+def benchmark(baseline, depth, time_ms, repeats, timed=False, allow_node_changes=False):
     totals = [0.0, 0.0]
     print("position   baseline/current   ms     depth     nodes")
     for name, position in POSITIONS.items():
@@ -56,8 +56,14 @@ def benchmark(baseline, depth, time_ms, repeats, timed=False):
                 if not timed and row[1] != depth:
                     raise ValueError(f"{name} did not finish depth {depth}, try a larger --time-ms")
                 samples[index].append(row)
-        if not timed and any(row[1:] != samples[0][0][1:] for group in samples for row in group):
-            raise ValueError(f"{name} differs in depth, nodes, move or score: {samples}")
+        if not timed:
+            reference = samples[0][0]
+            for group in samples:
+                for row in group:
+                    if row[3:] != reference[3:]:
+                        raise ValueError(f"{name} differs in move or score: {samples}")
+                    if not allow_node_changes and row[2] != reference[2]:
+                        raise ValueError(f"{name} differs in node count: {samples}")
         a, b = [[median(row[i] for row in group) for i in range(3)] for group in samples]
         totals[0] += a[0]
         totals[1] += b[0]
@@ -73,11 +79,13 @@ def main():
     parser.add_argument("--time-ms", type=int, default=30_000)
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--timed", action="store_true", help="compare depths under a time budget")
+    parser.add_argument("--allow-node-changes", action="store_true",
+                        help="allow different node counts while checking depth, move and score")
     args = parser.parse_args()
     if min(args.depth, args.time_ms, args.repeats) < 1:
         parser.error("depth, time-ms and repeats must be positive")
     try:
-        benchmark(args.baseline, args.depth, args.time_ms, args.repeats, args.timed)
+        benchmark(args.baseline, args.depth, args.time_ms, args.repeats, args.timed, args.allow_node_changes)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 
