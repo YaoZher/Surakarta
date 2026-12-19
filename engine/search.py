@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import time
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -206,6 +206,7 @@ class Searcher:
         os.getenv("SURAKARTA_PAPER_OPENING_ORDERING", "0") == "1")
     cancelled: Callable[[], bool] | None = None
     _tt_context: tuple | None = field(default=None, init=False, repr=False)
+    _tt_order: deque[TTKey] = field(default_factory=deque, init=False, repr=False, compare=False)
     _prior_counts: dict[int, int] = field(default_factory=dict, init=False, repr=False)
     _root_opening_bonuses: dict[Move, int] = field(default_factory=dict, init=False, repr=False)
     # Keep leaf scores local to each player/probe. Only static evaluation is
@@ -231,6 +232,7 @@ class Searcher:
         )
         if context != self._tt_context or len(self.table) > self.table_limit:
             self.table.clear()
+            self._tt_order.clear()
             self._tt_context = context
             self._prior_counts = Counter(limits.full_history)
 
@@ -866,12 +868,17 @@ class Searcher:
             self.stats.tt_replacements += 1
             self.table[key] = entry
             return
+        if len(self._tt_order) != len(self.table):
+            self._tt_order = deque(self.table)
         if len(self.table) >= self.table_limit:
-            # Sample old entries rather than scanning up to 300,000 keys.
-            victim_key = min(islice(self.table, 8), key=lambda item: self.table[item].depth)
+            # A fresh dict iterator has to skip every deleted slot at the
+            # front. Keep insertion order separately to bound the scan to 8.
+            victim_key = min(islice(self._tt_order, 8), key=lambda item: self.table[item].depth)
+            self._tt_order.remove(victim_key)
             self.table.pop(victim_key)
             self.stats.tt_replacements += 1
         self.table[key] = entry
+        self._tt_order.append(key)
 
     def _check_time(self, deadline: float) -> None:
         if time.perf_counter() >= deadline or (self.cancelled is not None and self.cancelled()):

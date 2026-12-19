@@ -3,7 +3,7 @@ import unittest
 
 from engine import BoardState, Color
 from engine.eval_config import get_eval_weights
-from engine.search import EXACT, INF, LOWER_BOUND, UPPER_BOUND, Searcher, SearchLimits
+from engine.search import EXACT, INF, LOWER_BOUND, UPPER_BOUND, Searcher, SearchLimits, TTEntry
 from engine.zobrist import hash_board
 from tools.ai_match import notation
 
@@ -22,6 +22,23 @@ def engine(**kwargs):
 
 
 class TranspositionTests(unittest.TestCase):
+    def test_full_table_keeps_replacement_order_under_sustained_writes(self):
+        board = BoardState.initial()
+        for capacity in (1, 5, 12):
+            ai = engine(table_limit=capacity)
+            expected = {}
+            for i in range(500):
+                key = ai._tt_key(board, (i * 7) % 23)
+                entry = TTEntry(1 + i % 5, i, EXACT, None)
+                if key not in expected and len(expected) == capacity:
+                    victim = min(list(expected)[:8], key=lambda k: expected[k].depth)
+                    del expected[victim]
+                if key not in expected or expected[key].depth <= entry.depth:
+                    expected[key] = entry
+                ai._store(key, entry)
+                self.assertEqual(ai.table, expected)
+                self.assertEqual(list(ai._tt_order), list(expected))
+
     def test_quiet_transposition_skips_the_second_subtree(self):
         start = BoardState.initial()
         a, left = play(start, "A2A3 A5A4 F2F3")
@@ -121,6 +138,7 @@ class TranspositionTests(unittest.TestCase):
         self.assertEqual((uncached.tt_hits, uncached.tt_probes), (0, 0))
         self.assertEqual(uncached.score, warm.score)
         self.assertFalse(ai.table)
+        self.assertFalse(ai._tt_order)
 
     def test_context_change_discards_stale_scores_before_terminal_checks(self):
         board = BoardState.initial()
