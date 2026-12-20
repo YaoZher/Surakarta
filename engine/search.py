@@ -20,6 +20,7 @@ from .zobrist import hash_board
 EXACT = 0
 LOWER_BOUND = 1
 UPPER_BOUND = 2
+MOVE_ONLY = 3
 INF = 10_000_000
 
 # ── Module‑1: capture‑ordering table (ref: SIA evaluation, Winands 2015/2016) ──
@@ -64,6 +65,8 @@ GENERAL_REPLY_CAPTURE_PENALTY = 120
 DEFENSIVE_EXTENSION_LIMIT = 8
 HISTORY_DECAY = 0.85
 HISTORY_MIN_ABS = 10
+LMR_FULL_MOVES = 3
+LMR_MARGIN = 100
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,6 +126,12 @@ class SearchStats:
     pvs_searches: int = 0
     killer_hits: int = 0
     threat_extensions: int = 0
+    lmr_skips: int = 0
+    lmr_researches: int = 0
+
+    @property
+    def lmr_reductions(self) -> int:
+        return self.lmr_skips + self.lmr_researches
 
 
 @dataclass(frozen=True, slots=True)
@@ -205,9 +214,11 @@ class Searcher:
     paper_opening_ordering: bool = field(default_factory=lambda:
         os.getenv("SURAKARTA_PAPER_OPENING_ORDERING", "0") == "1")
     cancelled: Callable[[], bool] | None = None
+    use_lmr: bool = False
     _tt_context: tuple | None = field(default=None, init=False, repr=False)
     _tt_order: deque[TTKey] = field(default_factory=deque, init=False, repr=False, compare=False)
     _prior_counts: dict[int, int] = field(default_factory=dict, init=False, repr=False)
+    _prior_repeated: bool = field(default=False, init=False, repr=False)
     _root_opening_bonuses: dict[Move, int] = field(default_factory=dict, init=False, repr=False)
     # Keep leaf scores local to each player/probe. Only static evaluation is
     # path-independent; repetition, terminal and forced-escape checks stay outside.
@@ -229,12 +240,14 @@ class Searcher:
             self.max_quiescence_depth,
             self.defensive_extension_limit,
             self.reply_capture_penalty_scale,
+            self.use_lmr,
         )
         if context != self._tt_context or len(self.table) > self.table_limit:
             self.table.clear()
             self._tt_order.clear()
             self._tt_context = context
             self._prior_counts = Counter(limits.full_history)
+            self._prior_repeated = len(self._prior_counts) != len(limits.full_history)
 
         # ── Module‑2: age history table (ref: SIA search enhancements) ──
         self._decay_history()
@@ -395,6 +408,7 @@ class Searcher:
         alpha_original = alpha
 
         root_history = (hash_board(board),)
+        skips_before = self.stats.lmr_skips
         searched = 0
         for move in self._order_moves(
             board,
@@ -448,6 +462,8 @@ class Searcher:
             flag = UPPER_BOUND
         elif best_score >= beta:
             flag = LOWER_BOUND
+        if self.stats.lmr_skips != skips_before:
+            flag = MOVE_ONLY
         self._store(key, TTEntry(depth, best_score, flag, best_move))
         return best_score, best_move
 
@@ -455,6 +471,22 @@ class Searcher:
     #  Negamax (with GHI‑safe repetition detection)
     #  (ref: Kishimoto & Müller 2004)
     # ─────────────────────────────────────────────────────────────
+
+    def _lmr_allowed(
+        self, board: BoardState, depth: int, alpha: int, no_capture_plies: int,
+        path: tuple[int, ...], occurrences: int, limits: SearchLimits,
+    ) -> bool:
+        """Protect tactical positions and branches in reach of a draw."""
+        if (self.defensive_extension_limit or self._prior_repeated
+                or 0 < limits.no_capture_limit <= no_capture_plies + depth
+                or occurrences > 1 or len(set(path)) != len(path)
+                or not self._prior_counts.keys().isdisjoint(path)):
+            return False
+        black, red = board.black_bits.bit_count(), board.red_bits.bit_count()
+        if min(black, red) <= 2 or black + red <= ENDGAME_DEPTH_THRESHOLD:
+            return False
+        return (not self._has_threatened_piece(board)
+                and self._evaluate(board, no_capture_plies) + LMR_MARGIN <= alpha)
 
     def _negamax(
         self,
@@ -495,10 +527,15 @@ class Searcher:
             entry = self.table.get(key)
             self.stats.tt_probes += 1
         alpha_original = alpha
+        # Use the incoming window. A TT bound may narrow a principal node.
+        # Protect the first two plies. With at most four remaining plies
+        # a single prior visit cannot become a third in the regular search.
+        reduce_late = (self.use_lmr and ply >= 2 and 3 <= depth <= 4
+                       and beta == alpha + 1 and abs(alpha) < WIN_SCORE // 2)
         tt_move = entry.best_move if entry else None
         # A deeper iteration may suggest a useful move but its score and
         # bounds do not describe the horizon the player actually selected.
-        if entry and entry.depth == depth:
+        if entry and entry.depth == depth and entry.flag != MOVE_ONLY:
             self.stats.tt_hits += 1
             if entry.flag == EXACT:
                 return entry.score
@@ -515,6 +552,7 @@ class Searcher:
 
         searched = 0
         quiet_history = path_history + (board_hash,)
+        skips_before = self.stats.lmr_skips
         for move, child in self._ordered_children(board, moves, tt_move, ply, limits.recent_moves):
             child_no_capture = 0 if move.is_capture else no_capture_plies + 1
             child_history = () if move.is_capture else quiet_history
@@ -526,6 +564,27 @@ class Searcher:
                 )
             else:
                 self.stats.pvs_searches += 1
+                if reduce_late and searched == LMR_FULL_MOVES:
+                    reduce_late = self._lmr_allowed(
+                        board, depth, alpha, no_capture_plies, path_history, occurrences, limits,
+                    )
+                if (reduce_late and searched >= LMR_FULL_MOVES and not move.is_capture
+                        and move != tt_move and move not in self.history
+                        and move not in self.killers.get(ply, ())
+                        and not child.legal_captures() and not child.legal_captures(board.side_to_move)):
+                    probe = -self._negamax(
+                        child, depth - 2, -alpha - 1, -alpha, ply + 1, deadline,
+                        child_no_capture, child_history, limits,
+                    )
+                    if probe <= alpha:
+                        # A speculative fail-low is only a reason to move
+                        # on. Never propagate its raw score or a TT bound.
+                        self.stats.lmr_skips += 1
+                        best_score = alpha
+                        searched += 1
+                        continue
+                    # Verify even a fail-high at normal depth before cutoff.
+                    self.stats.lmr_researches += 1
                 score = -self._negamax(
                     child, depth - 1, -alpha - 1, -alpha, ply + 1, deadline,
                     child_no_capture, child_history,
@@ -554,6 +613,10 @@ class Searcher:
             flag = UPPER_BOUND
         elif best_score >= beta:
             flag = LOWER_BOUND
+        # A skipped verification anywhere below this node makes its score
+        # selective. Keep the ordering hint, including for ancestors.
+        if self.stats.lmr_skips != skips_before:
+            flag = MOVE_ONLY
         self._store(key, TTEntry(depth, best_score, flag, best_move))
         return best_score
 
