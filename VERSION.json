@@ -1,5 +1,5 @@
 {
-  "application_version": "2026-12-19-tt-preview",
+  "application_version": "2026-12-20-lmr-preview",
   "network_protocol": 1,
   "network_rules": "surakarta-room-v1",
   "version": "2026-12-15-paper-S6-candidate",
@@ -9,7 +9,8 @@
     "time_ms": 5000,
     "total_time_ms": 900000,
     "eval_profile": "paper_2022",
-    "endgame_bonus": true
+    "endgame_bonus": true,
+    "use_lmr": false
   },
   "paper_opening_ordering": true,
   "paper_position_blend": 50,
