@@ -40,6 +40,13 @@ class StrengthPanelTests(unittest.TestCase):
             for key, rect in panel.controls.items():
                 self.assertTrue(panel.card.contains(rect))
                 self.assertEqual(rect.collidedictall(panel.controls, 1), [(key, rect)])
+            panel.probe_result = DepthResult((5, 4))
+            click(panel, panel.controls["lmr_on"])
+            self.assertTrue(panel.settings.use_lmr)
+            self.assertIsNone(panel.probe_result)
+            panel.draw(self.screen)
+            click(panel, panel.controls["lmr_off"])
+            self.assertFalse(panel.settings.use_lmr)
             for depth in DEPTH_OPTIONS:
                 click(panel, panel.depth_rects[depth])
                 self.assertEqual(panel.settings.depth, depth)
@@ -112,7 +119,7 @@ class StrengthPanelTests(unittest.TestCase):
     @patch("Class.Element.SettingsPanel.DepthProbe")
     def test_stale_probes_never_apply_after_changes_or_cancel(self, probe_type):
         panel = self.panel
-        for key in ("clock_minus", "time_minus", "baseline", "probe", "cancel", "apply"):
+        for key in ("clock_minus", "time_minus", "baseline", "lmr_on", "probe", "cancel", "apply"):
             probe = probe_type.return_value
             probe.reset_mock()
             panel.open(self.original)
@@ -160,11 +167,14 @@ class SettingsFlowTests(unittest.TestCase):
                 self.click(panel.preset_rects["light"])
                 self.click(panel.depth_rects[12])
                 self.click(panel.bonus_rects[False])
+                self.click(panel.controls["lmr_on"])
                 self.assertFalse(path.exists())
                 self.click(panel.apply_rect)
             saved = AISettings.load(path)
+            self.assertTrue(saved.use_lmr)
             self.assertEqual((saved.depth, saved.endgame_bonus, saved.time_ms), (12, False, 500))
             for ai in (game.chess_board.ai_black, game.chess_board.ai_red):
+                self.assertTrue(ai.searcher.use_lmr)
                 self.assertEqual((ai.max_depth, ai.endgame_bonus, ai.time_ms), (12, False, 500))
             with patch("Class.GameManager.RECORDS_DIR", Path(folder)):
                 self.click(game.menu.buttons[0].rect)

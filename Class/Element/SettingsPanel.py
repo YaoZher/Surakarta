@@ -59,6 +59,7 @@ class SettingsPanel:
         self.profile_rects = {key: box(312 + i * 116, 500, 108)
                               for i, key in enumerate(PROFILE_OPTIONS)}
         self.controls = {
+            "lmr_off": box(296, 581, 76), "lmr_on": box(380, 581, 76),
             "probe": box(628, 172, 126), "adopt": box(494, 172, 122),
             "close": self.close_rect, "cancel": self.cancel_rect, "apply": self.apply_rect,
             "depth_minus": self.depth_minus, "depth_plus": self.depth_plus,
@@ -147,6 +148,8 @@ class SettingsPanel:
             self.settings = replace(draft, time_ms=self._step(draft.time_ms, TIME_OPTIONS_MS, control))
         elif control in {"bonus_off", "bonus_on"}:
             self.settings = replace(draft, endgame_bonus=control == "bonus_on")
+        elif control in {"lmr_off", "lmr_on"}:
+            self.settings = replace(draft, use_lmr=control == "lmr_on")
         elif control in {"clock_minus", "clock_plus"}:
             value = self._step(draft.total_time_ms, CLOCK_OPTIONS_MS, control)
             self.settings = replace(draft, total_time_ms=value)
@@ -157,7 +160,8 @@ class SettingsPanel:
         elif control in PROFILE_OPTIONS:
             self.settings = replace(draft, eval_profile=control)
         if (draft.time_ms != self.settings.time_ms or draft.eval_profile != self.settings.eval_profile
-                or draft.total_time_ms != self.settings.total_time_ms):
+                or draft.total_time_ms != self.settings.total_time_ms
+                or draft.use_lmr != self.settings.use_lmr):
             self._reset_probe()
         return None
 
@@ -178,7 +182,9 @@ class SettingsPanel:
         scrim.fill((20, 22, 28, 122))
         screen.blit(scrim, (0, 0))
         pygame.draw.rect(screen, Theme.SURFACE, self.card, border_radius=16)
-        self._label(screen, "AI 推演设置", 18, 25, bold=True)
+        self._label(screen, "AI 推演设置", 18, 25, bold=True, width=260)
+        name = _PRESET_NAMES.get(self.settings.preset, "自定义")
+        self._label(screen, name, 24, 16, Theme.PRIMARY, bold=True, width=180, x=312)
         self._label(screen, "设置对本地双方 AI 生效，开局后锁定", 54, 14, Theme.TEXT_SECONDARY)
         self._button(screen, "close", "×", size=20)
         for key, (depth, ms) in STRENGTH_PRESETS.items():
@@ -218,8 +224,9 @@ class SettingsPanel:
 
         pygame.draw.line(screen, Theme.SEPARATOR, (self.card.left + 32, self.card.top + 557),
                          (self.card.right - 32, self.card.top + 557))
-        name = _PRESET_NAMES.get(self.settings.preset, "自定义")
-        self._label(screen, name, 590, 16, Theme.PRIMARY, bold=True)
+        self._row(screen, "选择性搜索（试验）", "部分走法少算一层，可能改变落子", 579, 250)
+        self._button(screen, "lmr_off", "关闭", not self.settings.use_lmr)
+        self._button(screen, "lmr_on", "开启", self.settings.use_lmr)
         self._button(screen, "cancel", "取消")
         self._button(screen, "apply", "应用", primary=True)
 
