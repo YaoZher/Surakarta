@@ -8,6 +8,20 @@ from tools import ai_match
 
 
 class OfflineMatchTests(unittest.TestCase):
+    def test_lmr_stays_on_current_player_after_swapping_sides(self):
+        options = SimpleNamespace(opponent=ai_match.CURRENT, profile="paper_2022",
+                                  opponent_profile="paper_2022", openings=1,
+                                  depth=5, time_ms=15000, max_plies=2, lmr=True)
+        report = ai_match.run(options)
+        self.assertTrue(report["current"]["lmr"])
+        self.assertFalse(report["opponent"]["lmr"])
+        self.assertGreater(report["current"]["lmr_reductions"], 0)
+        self.assertEqual(report["opponent"]["lmr_reductions"], 0)
+        for game in report["games"]:
+            for move in game["moves"]:
+                if move["player"] == "opponent":
+                    self.assertEqual(move["lmr_reductions"], 0)
+
     def test_all_openings_swap_colours_and_count_caps_separately(self):
         options = SimpleNamespace(opponent=ai_match.CURRENT, profile="paper_2022",
                                   opponent_profile="baseline", openings=len(ai_match.OPENINGS),

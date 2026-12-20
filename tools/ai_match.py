@@ -49,7 +49,7 @@ def notation(move: Move) -> str:
 
 
 class Player:
-    def __init__(self, package, profile):
+    def __init__(self, package, profile, *, lmr=False):
         self.package = package
         self.board = package.BoardState.initial()
         self.history = []
@@ -58,6 +58,11 @@ class Player:
             paper_opening_ordering=True, defensive_extension_limit=0,
             reply_capture_penalty_scale=1.0,
         )
+        # Baselines predating LMR have no such constructor argument.
+        if hasattr(self.searcher, "use_lmr"):
+            self.searcher.use_lmr = lmr
+        elif lmr:
+            raise ValueError("This engine does not support LMR")
 
     def advance(self, move):
         self.history.append(self.package.zobrist.hash_board(self.board))
@@ -75,6 +80,8 @@ class Player:
         return result.move, {
             "elapsed_ms": round(elapsed, 3), "depth": self.searcher.stats.completed_depth,
             "nodes": result.nodes, "timed_out": result.timed_out,
+            "lmr_reductions": getattr(self.searcher.stats, "lmr_reductions", 0),
+            "lmr_researches": getattr(self.searcher.stats, "lmr_researches", 0),
         }
 
 
@@ -123,10 +130,11 @@ def engine_hash(path):
 
 def run(options):
     games = []
+    lmr = getattr(options, "lmr", False)
     for opening in OPENINGS[:options.openings]:
         for black in ("current", "opponent"):
             with load_engine(CURRENT, "current") as a, load_engine(options.opponent, "opponent") as b:
-                players = {"current": Player(a, options.profile),
+                players = {"current": Player(a, options.profile, lmr=lmr),
                            "opponent": Player(b, options.opponent_profile)}
                 games.append(play(players, black, opening, options))
             # Dynamic module objects and their large move caches form cycles.
@@ -146,6 +154,9 @@ def run(options):
         total = len(samples)
         report[role] = {
             "profile": profile, "engine_sha256": engine_hash(path),
+            "lmr": role == "current" and lmr,
+            "lmr_reductions": sum(m["lmr_reductions"] for m in samples),
+            "lmr_researches": sum(m["lmr_researches"] for m in samples),
             "search_sha256": sha256((path / "search.py").read_bytes()).hexdigest(),
             "moves": total, "nodes": sum(m["nodes"] for m in samples),
             "timeouts": sum(m["timed_out"] for m in samples),
@@ -159,6 +170,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--opponent", type=Path, default=CURRENT, help="trusted engine package directory")
     parser.add_argument("--profile", default="paper_2022")
+    parser.add_argument("--lmr", action="store_true", help="enable LMR for the current player only")
     parser.add_argument("--opponent-profile", help="default: same as --profile")
     parser.add_argument("--depth", type=int, default=2, help="base depth, before engine endgame bonuses")
     parser.add_argument("--time-ms", type=int, default=50, help="budget per search")

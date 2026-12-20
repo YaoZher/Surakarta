@@ -6,6 +6,13 @@ from tools import ai_benchmark as bench
 
 
 class BenchmarkTests(unittest.TestCase):
+    def test_only_current_sample_uses_lmr_even_with_identical_engine_paths(self):
+        row = (10, 5, 300, "E2D3", 10)
+        with patch.object(bench, "POSITIONS", {"opening": ()}), patch("sys.stdout", io.StringIO()):
+            with patch.object(bench, "sample", return_value=row) as run:
+                bench.benchmark(bench.CURRENT, 5, 2000, 2, lmr=True)
+            self.assertEqual([c.kwargs["lmr"] for c in run.call_args_list], [False, True, True, False])
+
     def test_positions_reach_depth_one_and_match(self):
         with patch("sys.stdout", new_callable=io.StringIO) as output:
             bench.benchmark(bench.CURRENT, 1, 2000, 1)
