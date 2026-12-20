@@ -29,6 +29,20 @@ class StrengthSettingsTests(unittest.TestCase):
         for value in TIME_OPTIONS_MS:
             self.assertEqual(AISettings(time_ms=value).normalized().time_ms, value)
 
+    def test_lmr_requires_an_explicit_boolean_and_survives_preset_changes(self):
+        from Class.Assembly.ChessBoard import ChessBoard
+
+        for payload in ({}, {"use_lmr": "true"}, {"use_lmr": 1}, {"use_lmr": None}):
+            self.assertFalse(AISettings.from_dict(payload).use_lmr)
+        board = ChessBoard(0, 700, 0, 700)
+        for enabled in (True, False):
+            settings = AISettings(use_lmr=enabled).with_preset("deep")
+            saved = AISettings.from_dict(settings.to_dict())
+            self.assertEqual(saved.use_lmr, enabled)
+            board.apply_ai_settings(saved)
+            for ai in (board.ai_black, board.ai_red):
+                self.assertEqual(ai.searcher.use_lmr, enabled)
+
     def test_saved_custom_depth_round_trip(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "settings.json"

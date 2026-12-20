@@ -32,6 +32,7 @@ class AISettings:
     total_time_ms: int = 900_000
     eval_profile: str = "baseline"
     endgame_bonus: bool = True
+    use_lmr: bool = False
 
     @property
     def preset(self) -> str | None:
@@ -56,6 +57,7 @@ class AISettings:
             total_time_ms=total_time_ms,
             eval_profile=profile,
             endgame_bonus=self.endgame_bonus if isinstance(self.endgame_bonus, bool) else True,
+            use_lmr=self.use_lmr is True,
         )
 
     def to_dict(self) -> dict[str, int | str]:
@@ -66,6 +68,7 @@ class AISettings:
             "total_time_ms": value.total_time_ms,
             "eval_profile": value.eval_profile,
             "endgame_bonus": value.endgame_bonus,
+            "use_lmr": value.use_lmr,
         }
 
     @classmethod
@@ -86,6 +89,7 @@ class AISettings:
             total_time_ms=read_int("total_time_ms", defaults.total_time_ms),
             eval_profile=str(payload.get("eval_profile", defaults.eval_profile)),
             endgame_bonus=payload.get("endgame_bonus", defaults.endgame_bonus),
+            use_lmr=payload.get("use_lmr") is True,
         ).normalized()
 
     @classmethod

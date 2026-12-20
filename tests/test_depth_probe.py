@@ -30,7 +30,8 @@ class DepthProbeTests(unittest.TestCase):
 
     def test_limits_and_conservative_depth(self):
         for depths in ((5, 3), (0, 2)):
-            probe = DepthProbe(AISettings(depth=1, time_ms=10_000, eval_profile="solid"))
+            probe = DepthProbe(AISettings(depth=1, time_ms=10_000, eval_profile="solid",
+                                          use_lmr=True))
             samples = [SearchResult(None, 0, depth, 5, 10, True) for depth in depths]
             with patch.object(Searcher, "search", autospec=True, side_effect=samples) as search:
                 probe.start()
@@ -45,6 +46,7 @@ class DepthProbeTests(unittest.TestCase):
             for call, expected, budget in ((first, BoardState.initial(), 9204), (second, _MIDDLEGAME, 10_000)):
                 searcher, board, limits = call.args
                 self.assertEqual(searcher.eval_weights, get_eval_weights("solid"))
+                self.assertTrue(searcher.use_lmr)
                 self.assertEqual(board, expected)
                 self.assertEqual(limits.time_ms, budget)
                 self.assertEqual(limits.max_depth, DEPTH_OPTIONS[-1])

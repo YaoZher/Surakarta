@@ -58,10 +58,12 @@ class SearchAI:
         total_time_ms: int,
         eval_profile: str,
         endgame_bonus: bool = True,
+        use_lmr: bool = False,
     ) -> None:
         """Apply settings from the UI and reset per-game search context."""
         self.max_depth = max(1, min(12, int(depth)))
         self.endgame_bonus = endgame_bonus
+        self.searcher.use_lmr = use_lmr
         self.time_ms = max(50, min(20_000, int(time_ms)))
         self.total_time_ms = max(0, min(MAX_TOTAL_CLOCK_MS, int(total_time_ms)))
         self.eval_profile = eval_profile

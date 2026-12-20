@@ -50,6 +50,7 @@ class DepthProbe(threading.Thread):
         self.budget_ms = settings.time_ms
         self._total_ms = settings.total_time_ms
         self._profile = settings.eval_profile
+        self._use_lmr = settings.use_lmr
         self._cancelled = threading.Event()
         self._result: DepthResult | None = None
         self.error = False
@@ -70,7 +71,8 @@ class DepthProbe(threading.Thread):
                     return
                 # A fresh searcher prevents the probe from changing a player's
                 # transposition table, search statistics or game clock.
-                searcher = Searcher(eval_weights=weights, cancelled=self._cancelled.is_set)
+                searcher = Searcher(eval_weights=weights, use_lmr=self._use_lmr,
+                                    cancelled=self._cancelled.is_set)
                 depths.append(searcher.search(board, limits).depth)
             self._result = DepthResult((depths[0], depths[1]))
         except Exception:

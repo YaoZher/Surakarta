@@ -77,6 +77,7 @@ class ChessBoard:
                 total_time_ms=value.total_time_ms,
                 eval_profile=value.eval_profile,
                 endgame_bonus=value.endgame_bonus,
+                use_lmr=value.use_lmr,
             )
 
     def drawBoard(self, screen:Surface):
