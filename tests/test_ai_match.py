@@ -8,6 +8,13 @@ from tools import ai_match
 
 
 class OfflineMatchTests(unittest.TestCase):
+    def test_native_benchmark_never_silently_compares_two_python_players(self):
+        with ai_match.load_engine(ai_match.CURRENT, "test") as package:
+            with patch.object(package.native, "library", side_effect=package.native.NativeError("unavailable")):
+                ai_match.Player(package, "paper_2022")
+                with self.assertRaises(package.native.NativeError):
+                    ai_match.Player(package, "paper_2022", native=True)
+
     def test_lmr_stays_on_current_player_after_swapping_sides(self):
         options = SimpleNamespace(opponent=ai_match.CURRENT, profile="paper_2022",
                                   opponent_profile="paper_2022", openings=1,

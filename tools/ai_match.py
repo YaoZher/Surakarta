@@ -49,7 +49,7 @@ def notation(move: Move) -> str:
 
 
 class Player:
-    def __init__(self, package, profile, *, lmr=False):
+    def __init__(self, package, profile, *, lmr=False, native=False):
         self.package = package
         self.board = package.BoardState.initial()
         self.history = []
@@ -63,6 +63,12 @@ class Player:
             self.searcher.use_lmr = lmr
         elif lmr:
             raise ValueError("This engine does not support LMR")
+        if native:
+            if not hasattr(self.searcher, "backend"):
+                raise ValueError("This engine does not support native search")
+            # Fail explicitly if a benchmark cannot use the requested library.
+            self.searcher.backend = "native"
+            package.native.library()
 
     def advance(self, move):
         self.history.append(self.package.zobrist.hash_board(self.board))
@@ -131,10 +137,11 @@ def engine_hash(path):
 def run(options):
     games = []
     lmr = getattr(options, "lmr", False)
+    native = getattr(options, "native", False)
     for opening in OPENINGS[:options.openings]:
         for black in ("current", "opponent"):
             with load_engine(CURRENT, "current") as a, load_engine(options.opponent, "opponent") as b:
-                players = {"current": Player(a, options.profile, lmr=lmr),
+                players = {"current": Player(a, options.profile, lmr=lmr, native=native),
                            "opponent": Player(b, options.opponent_profile)}
                 games.append(play(players, black, opening, options))
             # Dynamic module objects and their large move caches form cycles.
@@ -154,6 +161,7 @@ def run(options):
         total = len(samples)
         report[role] = {
             "profile": profile, "engine_sha256": engine_hash(path),
+            "backend": "native" if role == "current" and native else "python",
             "lmr": role == "current" and lmr,
             "lmr_reductions": sum(m["lmr_reductions"] for m in samples),
             "lmr_researches": sum(m["lmr_researches"] for m in samples),
@@ -171,6 +179,7 @@ def main():
     parser.add_argument("--opponent", type=Path, default=CURRENT, help="trusted engine package directory")
     parser.add_argument("--profile", default="paper_2022")
     parser.add_argument("--lmr", action="store_true", help="enable LMR for the current player only")
+    parser.add_argument("--native", action="store_true", help="require C++ for the current player only")
     parser.add_argument("--opponent-profile", help="default: same as --profile")
     parser.add_argument("--depth", type=int, default=2, help="base depth, before engine endgame bonuses")
     parser.add_argument("--time-ms", type=int, default=50, help="budget per search")
@@ -186,7 +195,7 @@ def main():
         if options.output:
             options.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
             del report["games"]
-    except (ValueError, OSError) as error:
+    except (ValueError, OSError, RuntimeError) as error:
         parser.exit(1, json.dumps({"error": str(error)}) + "\n")
     print(json.dumps(report, indent=2))
 

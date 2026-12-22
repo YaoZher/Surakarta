@@ -26,14 +26,14 @@ POSITIONS = {
 }
 
 
-def sample(path, position, depth, time_ms, *, lmr=False):
+def sample(path, position, depth, time_ms, *, lmr=False, native=False):
     # A fresh package resets rule caches as well as the player's search tables.
     # Import and cleanup happen outside the timed interval.
     gc.collect()
     with load_engine(path, "sample") as engine:
         rows, side, turn = position
         board = engine.BoardState.from_rows(rows.split(), getattr(engine.Color, side))
-        ai = Player(engine, "paper_2022", lmr=lmr).searcher
+        ai = Player(engine, "paper_2022", lmr=lmr, native=native).searcher
         limits = engine.search.SearchLimits(max_depth=depth, time_ms=time_ms,
                                             move_count=turn, endgame_bonus=False)
         start = perf_counter()
@@ -44,7 +44,8 @@ def sample(path, position, depth, time_ms, *, lmr=False):
         return elapsed, result.depth, result.nodes, notation(result.move), result.score
 
 
-def benchmark(baseline, depth, time_ms, repeats, timed=False, allow_node_changes=False, lmr=False):
+def benchmark(baseline, depth, time_ms, repeats, timed=False, allow_node_changes=False,
+              lmr=False, native=False):
     totals = [0.0, 0.0]
     print("position   baseline/current   ms     depth     nodes")
     for name, position in POSITIONS.items():
@@ -52,7 +53,8 @@ def benchmark(baseline, depth, time_ms, repeats, timed=False, allow_node_changes
         for iteration in range(repeats):
             for index in ((0, 1) if iteration % 2 == 0 else (1, 0)):
                 path = (baseline, CURRENT)[index]
-                row = sample(path, position, depth, time_ms, lmr=lmr and index == 1)
+                row = sample(path, position, depth, time_ms, lmr=lmr and index == 1,
+                             native=native and index == 1)
                 if not timed and row[1] != depth:
                     raise ValueError(f"{name} did not finish depth {depth}, try a larger --time-ms")
                 samples[index].append(row)
@@ -80,6 +82,7 @@ def main():
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--timed", action="store_true", help="compare depths under a time budget")
     parser.add_argument("--lmr", action="store_true", help="enable LMR for the current engine only")
+    parser.add_argument("--native", action="store_true", help="require C++ for the current engine only")
     parser.add_argument("--allow-node-changes", action="store_true",
                         help="allow different node counts while checking depth, move and score")
     args = parser.parse_args()
@@ -87,8 +90,8 @@ def main():
         parser.error("depth, time-ms and repeats must be positive")
     try:
         benchmark(args.baseline, args.depth, args.time_ms, args.repeats,
-                  args.timed, args.allow_node_changes, args.lmr)
-    except (OSError, ValueError) as error:
+                  args.timed, args.allow_node_changes, args.lmr, args.native)
+    except (OSError, ValueError, RuntimeError) as error:
         parser.error(str(error))
 
 
