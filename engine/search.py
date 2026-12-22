@@ -13,6 +13,7 @@ from .board import BoardState, Color, opponent
 from .eval_config import DEFAULT_EVAL_WEIGHTS, EvalWeights
 from .evaluate import WIN_SCORE, evaluate, terminal_score
 from .move import Move
+from .native import NativeError, Session, prepare
 from .opening_book import OpeningBook
 from .paper_strategy import opening_order_bonuses
 from .zobrist import hash_board
@@ -215,6 +216,9 @@ class Searcher:
         os.getenv("SURAKARTA_PAPER_OPENING_ORDERING", "0") == "1")
     cancelled: Callable[[], bool] | None = None
     use_lmr: bool = False
+    backend: str = "python"
+    active_backend: str = field(default="python", init=False)
+    _native: Session | None = field(default=None, init=False, repr=False, compare=False)
     _tt_context: tuple | None = field(default=None, init=False, repr=False)
     _tt_order: deque[TTKey] = field(default_factory=deque, init=False, repr=False, compare=False)
     _prior_counts: dict[int, int] = field(default_factory=dict, init=False, repr=False)
@@ -229,6 +233,9 @@ class Searcher:
 
     def search(self, board: BoardState, limits: SearchLimits | None = None) -> SearchResult:
         limits = limits or SearchLimits()
+        if self.backend not in ("python", "auto", "native"):
+            raise ValueError(f"Unknown search backend: {self.backend}")
+        self.active_backend = "python"
         self.stats = SearchStats()
         start_time = time.perf_counter()
         # Entries from another game history or ruleset cannot supply scores.
@@ -241,9 +248,12 @@ class Searcher:
             self.defensive_extension_limit,
             self.reply_capture_penalty_scale,
             self.use_lmr,
+            self.backend,
+            self.opening_book is not None,
         )
         if context != self._tt_context or len(self.table) > self.table_limit:
             self.table.clear()
+            self._native = None
             self._tt_order.clear()
             self._tt_context = context
             self._prior_counts = Counter(limits.full_history)
@@ -294,6 +304,14 @@ class Searcher:
         timed_out = False
 
         max_depth = limits.target_depth(board)
+        if self.backend != "python":
+            try:
+                self._native = prepare(self, limits, legal_moves, max_depth)
+                self.active_backend = "native"
+            except NativeError:
+                self._native = None
+                if self.backend == "native":
+                    raise
         for depth in range(1, max_depth + 1):
             try:
                 if completed_depth > 0:
@@ -317,6 +335,8 @@ class Searcher:
                 timed_out = True
                 break
 
+        if self._native is not None:
+            self._native.finish(self)
         if completed_depth == 0:
             best_score = self._evaluate(board, limits.no_capture_plies)
 
@@ -400,6 +420,15 @@ class Searcher:
         alpha: int = -INF,
         beta: int = INF,
     ) -> tuple[int, Move | None]:
+        if self._native is not None:
+            try:
+                return self._native.root(board, depth, deadline, limits, alpha, beta, self.cancelled)
+            except NativeError:
+                self._native = None
+                if self.backend == "native":
+                    raise
+                # Retry this iteration in Python using the original deadline.
+                self.active_backend = "python"
         best_score = -INF
         best_move: Move | None = None
         key = self._tt_key(board, limits.no_capture_plies)
