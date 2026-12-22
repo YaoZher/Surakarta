@@ -15,6 +15,16 @@ from tools.ai_match import notation
 
 
 class FallbackTests(unittest.TestCase):
+    def test_single_player_rejects_reentry_and_recovers(self):
+        ai = Searcher(backend="auto")
+        board = BoardState.initial()
+        limits = SearchLimits(2, 5000)
+        ai.cancelled = lambda: ai.search(board, limits)
+        with self.assertRaisesRegex(RuntimeError, "separate Searcher"):
+            ai.search(board, limits)
+        ai.cancelled = None
+        self.assertEqual(ai.search(board, limits).depth, 2)
+
     def test_auto_handles_missing_or_incompatible_library(self):
         with patch.object(native, "library", side_effect=native.NativeError("unavailable")):
             ai = Searcher(backend="auto")

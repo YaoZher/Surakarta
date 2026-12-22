@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import threading
 import time
 from collections import Counter, deque
 from collections.abc import Callable, Iterator
@@ -218,6 +219,7 @@ class Searcher:
     use_lmr: bool = False
     backend: str = "python"
     active_backend: str = field(default="python", init=False)
+    _busy: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False, compare=False)
     _native: Session | None = field(default=None, init=False, repr=False, compare=False)
     _tt_context: tuple | None = field(default=None, init=False, repr=False)
     _tt_order: deque[TTKey] = field(default_factory=deque, init=False, repr=False, compare=False)
@@ -232,6 +234,16 @@ class Searcher:
     )
 
     def search(self, board: BoardState, limits: SearchLimits | None = None) -> SearchResult:
+        # CDLL releases the GIL. Two calls must never mutate the same
+        # transposition table, history and killer slots concurrently.
+        if not self._busy.acquire(blocking=False):
+            raise RuntimeError("Use a separate Searcher for each concurrent search")
+        try:
+            return self._search(board, limits)
+        finally:
+            self._busy.release()
+
+    def _search(self, board: BoardState, limits: SearchLimits | None) -> SearchResult:
         limits = limits or SearchLimits()
         if self.backend not in ("python", "auto", "native"):
             raise ValueError(f"Unknown search backend: {self.backend}")
