@@ -37,3 +37,8 @@ htmlcov/
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Optional C++ search engine, built locally by tools/build_native.py
+/engine/_surakarta_native.dll
+/engine/_surakarta_native.so
+/engine/_surakarta_native.dylib
