@@ -8,6 +8,8 @@ Class
 Func
 tests
 output
+build
+engine/_surakarta_native.*
 棋谱
 .env
 .env.*
