@@ -56,6 +56,16 @@ class StrengthPanelTests(unittest.TestCase):
             click(panel, panel.depth_minus)
             self.assertEqual(panel.settings.depth, 1)
 
+    def test_actual_probe_backend_is_visible_in_both_languages(self):
+        for lang in ("zh", "ar"):
+            I18n.set_language(lang)
+            for name, expected in (("native", "C++"), ("python", "Python")):
+                self.panel.probe_result = DepthResult((7, 6), name)
+                with patch.object(self.panel, "_label", wraps=self.panel._label) as labels:
+                    self.panel._draw_probe(self.screen)
+                title = labels.call_args_list[0].args[1]
+                self.assertIn(expected, I18n.visual_text(title))
+
     def test_presets_then_manual_controls_and_cancel(self):
         panel = self.panel
         click(panel, panel.bonus_rects[False])

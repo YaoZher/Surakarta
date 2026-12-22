@@ -241,7 +241,10 @@ class SettingsPanel:
         elif result is not None:
             button = "重新测试"
             if result.depth:
+                engine = "C++" if result.backend == "native" else "Python"
                 title = I18n.translate("建议 {n} 层").format(n=result.depth)
+                # Keep the plus signs in left-to-right order in both languages.
+                title += "  ·  " + ("\u200e" + engine + "\u200e" if I18n.is_rtl() else engine)
                 detail = I18n.translate("开局 {a} 层 · 中盘 {b} 层 · 实战深度随局面变化").format(
                     a=result.depths[0], b=result.depths[1])
                 used = self.settings.depth == result.depth
