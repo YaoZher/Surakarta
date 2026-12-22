@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ctypes as c
 from functools import lru_cache
+from hashlib import sha256
 from pathlib import Path
 import sys
 import time
@@ -62,9 +63,19 @@ def _configure(ai, limits):
                    ai.table_limit, ai.use_lmr, ai.reply_capture_penalty_scale, _KEYS)
 
 
+def source_id(folder: Path) -> bytes:
+    """Identify the translation unit and headers across Git checkouts."""
+    digest = sha256()
+    for path in sorted([folder / "engine.cpp", *folder.glob("*.hpp")]):
+        digest.update(path.name.encode("utf-8") + b"\0")
+        digest.update(path.read_bytes().replace(b"\r\n", b"\n") + b"\0")
+    return digest.hexdigest().encode("ascii")
+
+
 def _open(path):
     try:
         lib = c.CDLL(str(path))
+
         def bind(name, result, *args):
             func = getattr(lib, "sa_" + name)
             func.argtypes, func.restype = args, result
@@ -73,6 +84,8 @@ def _open(path):
         version = bind("version", _I, _I, _I)
         if version(c.sizeof(_Config), c.sizeof(_Stats)) != 1:
             raise NativeError("Incompatible native engine ABI")
+        if bind("source_id", c.c_char_p)() != source_id(path.parents[1] / "native"):
+            raise NativeError("Native sources have changed. Rebuild with tools/build_native.py")
         config = c.POINTER(_Config)
         bind("create", _P, config, _Hashes, _I)
         bind("destroy", None, _P)
@@ -153,6 +166,7 @@ class Session:
         from .search import SearchTimeout
         result = (_I * 2)()
         errors = []
+
         def check_cancelled():
             try:
                 return int(bool(cancelled()))

@@ -10,6 +10,10 @@
 
 using namespace surakarta;
 
+#define STRING_VALUE(x) #x
+#define STRINGIFY(x) STRING_VALUE(x)
+API const char* sa_source_id() { return STRINGIFY(SA_SOURCE_ID); }
+
 static bool valid(Position p) {
     return (p.side == 1 || p.side == 2) && !(p.black & p.red)
         && !((p.black | p.red) >> 36);

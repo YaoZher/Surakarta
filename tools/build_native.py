@@ -9,6 +9,11 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+if __name__ == "__main__":
+    sys.path.insert(0, str(ROOT))
+
+from engine.native import source_id
+
 SUFFIX = {"win32": ".dll", "darwin": ".dylib"}.get(sys.platform, ".so")
 LIBRARY = "_surakarta_native" + SUFFIX
 
@@ -46,16 +51,17 @@ def _msvc_environment() -> dict[str, str]:
 
 
 def _compile(source: Path, work: Path) -> None:
+    fingerprint = "SA_SOURCE_ID=" + source_id(source.parent).decode("ascii")
     if sys.platform == "win32":
         env = _msvc_environment()
         compiler = Path(env["VCTOOLSINSTALLDIR"]) / "bin/Hostx64/x64/cl.exe"
         command = [compiler, "/nologo", "/std:c++17", "/utf-8", "/EHsc", "/O2",
-                   "/DNDEBUG", "/LD", "/MT", source, "/link", "/OUT:" + LIBRARY]
+                   "/DNDEBUG", "/D" + fingerprint, "/LD", "/MT", source, "/link", "/OUT:" + LIBRARY]
     else:
         env = os.environ.copy()
         link = "-dynamiclib" if sys.platform == "darwin" else "-shared"
         command = [env.get("CXX", "c++"), "-std=c++17", "-O3", "-DNDEBUG", "-fPIC",
-                   link, source, "-o", LIBRARY]
+                   "-D" + fingerprint, link, source, "-o", LIBRARY]
     env.update(TEMP=str(work), TMP=str(work), TMPDIR=str(work))
     subprocess.run(command, cwd=work, env=env, check=True)
 

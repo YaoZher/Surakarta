@@ -58,6 +58,11 @@ class FallbackTests(unittest.TestCase):
 
 @unittest.skipUnless(native.LIBRARY.is_file(), "run tools/build_native.py for C++ parity checks")
 class NativeTests(unittest.TestCase):
+    def test_stale_library_is_rejected_after_checkout(self):
+        with patch.object(native, "source_id", return_value=b"changed"):
+            with self.assertRaisesRegex(native.NativeError, "Rebuild"):
+                native._open(native.LIBRARY)
+
     def pair(self, **kwargs):
         return [Searcher(backend=name, defensive_extension_limit=0, paper_opening_ordering=True,
                          **kwargs) for name in ("python", "native")]
