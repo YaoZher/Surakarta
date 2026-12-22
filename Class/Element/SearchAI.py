@@ -1,13 +1,12 @@
 import os
 from dataclasses import replace
-from pathlib import Path
+from Class.LocalEngine import local_searcher
 from Class.Settings import MAX_TOTAL_CLOCK_MS
 
 from engine import BoardState, Color, TotalClock
 from engine.eval_config import get_eval_weights
 from engine.evaluate import terminal_score
-from engine.opening_book import OpeningBook
-from engine.search import SearchLimits, SearchResult, Searcher
+from engine.search import SearchLimits, SearchResult
 from engine.zobrist import hash_board
 
 
@@ -22,12 +21,7 @@ class SearchAI:
         role_name = "BLACK" if self.engine_color == Color.BLACK else "RED"
         role_profile = os.getenv(f"SURAKARTA_{role_name}_EVAL_PROFILE", "")
         self.eval_profile = os.getenv("SURAKARTA_EVAL_PROFILE", role_profile or "baseline")
-        book_path = os.getenv("SURAKARTA_OPENING_BOOK", "")
-        opening_book = OpeningBook.load(book_path) if book_path and Path(book_path).is_file() else None
-        self.searcher = Searcher(
-            eval_weights=get_eval_weights(self.eval_profile),
-            opening_book=opening_book,
-        )
+        self.searcher = local_searcher(self.eval_profile)
         self.max_depth = self._env_int("SURAKARTA_AI_DEPTH", 5, 1, 12)
         self.endgame_bonus = True
         # SURAKARTA_AI_MS remains a useful fixed-budget override for quick UI

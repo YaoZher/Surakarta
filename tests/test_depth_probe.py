@@ -1,10 +1,12 @@
 """The settings probe must stay independent of game state and the display."""
 import threading
+import os
 import time
 import unittest
 from unittest.mock import patch
 
 from Class.DepthProbe import DepthProbe, _MIDDLEGAME, estimated_probe_ms
+from Class.Element.SearchAI import SearchAI
 from Class.Settings import AISettings, DEPTH_OPTIONS
 from engine import BoardState
 from engine.eval_config import get_eval_weights
@@ -12,6 +14,20 @@ from engine.search import Searcher, SearchLimits, SearchResult
 
 
 class DepthProbeTests(unittest.TestCase):
+    def test_desktop_and_probe_select_the_same_engine(self):
+        from engine import native
+
+        for requested in ("auto", "python"):
+            with patch.dict(os.environ, SURAKARTA_ENGINE=requested, SURAKARTA_OPENING_BOOK="",
+                            SURAKARTA_DEFENSIVE_EXTENSION_LIMIT="0"):
+                ai = SearchAI("black")
+                ai.searcher.search(BoardState.initial(), SearchLimits(2, 5000))
+                probe = DepthProbe(AISettings(time_ms=100))
+                probe.run()
+                self.assertEqual(ai.searcher.active_backend, probe.result.backend)
+                expected = "native" if requested == "auto" and native.LIBRARY.is_file() else "python"
+                self.assertEqual(probe.result.backend, expected)
+
     def test_middlegame_is_reachable_and_no_endgame_bonus_applies(self):
         board = BoardState.initial()
         line = ("B2A3 D5D4 D2D3 D4C4 B1B2 B5A4 A2B1 A6B5 C1D2 B5B4 F2F3 A4B5 "

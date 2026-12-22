@@ -6,9 +6,9 @@ from dataclasses import dataclass
 import threading
 
 from Class.Settings import AISettings, DEPTH_OPTIONS
+from Class.LocalEngine import local_searcher
 from engine import BoardState, Color, TotalClock
-from engine.eval_config import get_eval_weights
-from engine.search import Searcher, SearchLimits
+from engine.search import SearchLimits
 
 
 # A 25-ply opening ending in a capture. Red has both tactical and quiet
@@ -35,6 +35,7 @@ def estimated_probe_ms(settings: AISettings) -> float:
 @dataclass(frozen=True, slots=True)
 class DepthResult:
     depths: tuple[int, int]
+    backend: str = "python"
 
     @property
     def depth(self) -> int:
@@ -64,16 +65,19 @@ class DepthProbe(threading.Thread):
 
     def run(self) -> None:
         try:
-            weights = get_eval_weights(self._profile)
             depths = []
+            backends = set()
             for board, limits in _samples(self.budget_ms, self._total_ms):
                 if self._cancelled.is_set():
                     return
                 # A fresh searcher prevents the probe from changing a player's
                 # transposition table, search statistics or game clock.
-                searcher = Searcher(eval_weights=weights, use_lmr=self._use_lmr,
-                                    cancelled=self._cancelled.is_set)
+                searcher = local_searcher(self._profile, use_lmr=self._use_lmr,
+                                          cancelled=self._cancelled.is_set)
                 depths.append(searcher.search(board, limits).depth)
-            self._result = DepthResult((depths[0], depths[1]))
+                backends.add(searcher.active_backend)
+            if len(backends) != 1:
+                raise RuntimeError("Search engine changed during depth test")
+            self._result = DepthResult((depths[0], depths[1]), backends.pop())
         except Exception:
             self.error = not self._cancelled.is_set()
