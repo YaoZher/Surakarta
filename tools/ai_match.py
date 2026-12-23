@@ -117,7 +117,8 @@ class Player:
         }
 
 
-def play(players, black, opening, options):
+def play(players, black, opening, options, *, replay=None):
+    """Use the same legal moves and terminal rules for live play and saved games."""
     roles = {Color.BLACK: black, Color.RED: "opponent" if black == "current" else "current"}
     board = BoardState.initial()
     counts = Counter({(board.cells, board.side_to_move): 1})
@@ -131,6 +132,14 @@ def play(players, black, opening, options):
             move = next((m for m in legal if notation(m) == token), None)
             if move is None:
                 raise ValueError(f"illegal opening move {token} at ply {board.ply + 1}")
+        elif replay is not None:
+            if len(moves) >= len(replay):
+                raise ValueError("record ends before the game is finished")
+            row = replay[len(moves)]
+            move = next((m for m in legal if notation(m) == row["move"]), None)
+            if move is None or row["player"] != roles[board.side_to_move]:
+                raise ValueError(f"invalid move or player at ply {board.ply + 1}")
+            moves.append(row)
         else:
             role = roles[board.side_to_move]
             raw, metrics = players[role].choose(options, quiet)
@@ -151,6 +160,19 @@ def play(players, black, opening, options):
             result = {None: "draw", "current": "win", "opponent": "loss"}[roles.get(outcome.winner)]
             return {**game, "result": result, "reason": outcome.reason}
     return {**game, "result": "unresolved", "reason": "ply_limit"}
+
+
+def replay_game(game, black, opening, options):
+    """Reject a wrong pairing, missing moves, moves after the end or a wrong verdict."""
+    try:
+        if not isinstance(game["moves"], list):
+            raise ValueError("invalid move list")
+        expected = play({}, black, opening, options, replay=game["moves"])
+        if {**game, "opening": tuple(game["opening"])} != expected:
+            raise ValueError("record does not match the schedule or referee verdict")
+    except (TypeError, KeyError) as error:
+        raise ValueError("invalid game record") from error
+    return expected
 
 
 def engine_hash(path):

@@ -8,6 +8,30 @@ from tools import ai_match
 
 
 class OfflineMatchTests(unittest.TestCase):
+    def test_replay_verifies_every_move_and_the_verdict(self):
+        settings = SimpleNamespace(max_plies=2)
+        game = {"opening": [], "black": "current", "red": "opponent",
+                "moves": [{"player": "current", "move": "A2B3"},
+                          {"player": "opponent", "move": "C5D4"}],
+                "reason": "ply_limit", "result": "unresolved"}
+        verified = ai_match.replay_game(game, "current", (), settings)
+        self.assertEqual(verified["result"], "unresolved")
+        for change in ({"black": "opponent"}, {"result": "draw"}, {"reason": "no_pieces"},
+                       {"opening": ["A2B3"]}, {"moves": game["moves"][:1]},
+                       {"moves": game["moves"] * 2}, {"moves": game["moves"][::-1]},
+                       {"moves": [{"player": "current", "move": "A1F6"}]}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                ai_match.replay_game({**game, **change}, "current", (), settings)
+
+    def test_replay_detects_trailing_move_after_terminal_opening(self):
+        settings = SimpleNamespace(max_plies=2)
+        opening = ("A2A3", "A5A4", "A3A2", "A4A5") * 2
+        game = ai_match.play({}, "current", opening, settings)
+        self.assertEqual(ai_match.replay_game(game, "current", opening, settings), game)
+        game["moves"].append({"player": "current", "move": "A2A3"})
+        with self.assertRaises(ValueError):
+            ai_match.replay_game(game, "current", opening, settings)
+
     def test_phase_adjustment_and_optional_endgame_depth_are_recorded(self):
         with ai_match.load_engine(ai_match.CURRENT, "test") as package:
             player = ai_match.Player(package, "baseline")
