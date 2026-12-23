@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 from engine import BoardState, Color, Move
+from tools.match_openings import generated_openings, notation
 
 OPENINGS = ((), ("A2B3", "C5D4"), ("D2C3", "E5D4", "C3C4", "C6C4", "E2E3", "E6E5"))
 CURRENT = ROOT / "engine"
@@ -44,8 +45,22 @@ def load_engine(path: Path, role: str):
                 del sys.modules[key]
 
 
-def notation(move: Move) -> str:
-    return "".join(f"{chr(65 + col)}{row + 1}" for row, col in (move.start, move.end))
+def schedule(options):
+    count = getattr(options, "pairs", None)
+    seed = getattr(options, "seed", None)
+    plies = getattr(options, "opening_plies", None)
+    if count is None:
+        if seed is not None or plies is not None:
+            raise ValueError("--seed and --opening-plies require --pairs")
+        lines = OPENINGS[:options.openings]
+        info = {"mode": "fixed"}
+    else:
+        seed = 0 if seed is None else seed
+        plies = 8 if plies is None else plies
+        lines = generated_openings(count, plies, seed)
+        info = {"mode": "generated", "seed": seed, "opening_plies": plies}
+    encoded = json.dumps(lines, separators=(",", ":")).encode("ascii")
+    return lines, {**info, "pairs": len(lines), "openings_sha256": sha256(encoded).hexdigest()}
 
 
 class Player:
@@ -161,10 +176,11 @@ def describe_engine(path, role, settings):
 
 def run(options):
     games = []
+    openings, plan = schedule(options)
     paths = {"current": CURRENT, "opponent": options.opponent}
     settings = {role: player_settings(options, role) for role in paths}
     engines = {role: describe_engine(path, role, settings[role]) for role, path in paths.items()}
-    for opening in OPENINGS[:options.openings]:
+    for opening in openings:
         for black in ("current", "opponent"):
             with load_engine(CURRENT, "current") as a, load_engine(options.opponent, "opponent") as b:
                 players = {"current": Player(a, **settings["current"]),
@@ -177,6 +193,7 @@ def run(options):
 
     results = Counter(game["result"] for game in games)
     report = {
+        "schedule": plan,
         "depth": options.depth, "time_ms": options.time_ms, "max_plies": options.max_plies,
         "current_results": {key: results[key] for key in ("win", "draw", "loss", "unresolved")},
         "games": games,
@@ -208,7 +225,12 @@ def main():
     parser.add_argument("--depth", type=int, default=2, help="base depth, before engine endgame bonuses")
     parser.add_argument("--time-ms", type=int, default=50, help="budget per search")
     parser.add_argument("--max-plies", type=int, default=120, help="AI moves per game after opening")
-    parser.add_argument("--openings", type=int, choices=range(1, len(OPENINGS) + 1), default=len(OPENINGS))
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--openings", type=int, choices=range(1, len(OPENINGS) + 1),
+                       default=len(OPENINGS), help="number of built-in openings (default: all)")
+    group.add_argument("--pairs", type=int, help="generate 1–1000 distinct openings, two games each")
+    parser.add_argument("--seed", type=int, help="opening seed for --pairs (default: 0)")
+    parser.add_argument("--opening-plies", type=int, help="moves per generated opening (default: 8)")
     parser.add_argument("--output", type=Path, help="UTF-8 JSON file, defaults to stdout")
     options = parser.parse_args()
     if min(options.depth, options.time_ms, options.max_plies) < 1:

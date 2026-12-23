@@ -8,6 +8,24 @@ from tools import ai_match
 
 
 class OfflineMatchTests(unittest.TestCase):
+    def test_generated_schedule_runs_two_games_per_line_and_preserves_odd_plies(self):
+        options = SimpleNamespace(opponent=ai_match.CURRENT, profile="baseline",
+                                  opponent_profile="baseline", pairs=2, seed=17, opening_plies=3,
+                                  depth=1, time_ms=200, max_plies=1)
+        lines, plan = ai_match.schedule(options)
+        report = ai_match.run(options)
+        self.assertEqual(report["schedule"], plan)
+        self.assertEqual(plan["pairs"], 2)
+        self.assertEqual(plan["seed"], 17)
+        self.assertEqual([g["opening"] for g in report["games"]], [lines[0]] * 2 + [lines[1]] * 2)
+        for game in report["games"]:
+            self.assertEqual(game["moves"][0]["player"], game["red"])
+
+    def test_generator_settings_cannot_silently_select_fixed_openings(self):
+        for arg in ({"seed": 0}, {"opening_plies": 3}):
+            with self.assertRaisesRegex(ValueError, "--pairs"):
+                ai_match.schedule(SimpleNamespace(openings=3, **arg))
+
     @unittest.skipUnless(native.LIBRARY.is_file(), "build both native players first")
     def test_dual_native_keeps_profiles_and_options_when_colours_swap(self):
         options = SimpleNamespace(opponent=ai_match.CURRENT, profile="paper_2022",
