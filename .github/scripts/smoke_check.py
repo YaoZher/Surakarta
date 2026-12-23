@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 
 def check_sources() -> dict:
     sources = [ROOT / "main.py", Path(__file__).resolve()]
-    for folder in ("engine", "Class", "Func", "networking", "server", "tests"):
+    for folder in ("engine", "Class", "Func", "networking", "server", "tools", "tests"):
         sources.extend(sorted((ROOT / folder).rglob("*.py")))
     for path in sources:
         compile(path.read_bytes(), str(path), "exec")

@@ -9,6 +9,20 @@ from tools import ai_match
 
 
 class OfflineMatchTests(unittest.TestCase):
+    @unittest.skipUnless(native.LIBRARY.is_file(), "build both native players first")
+    def test_equal_native_players_reproduce_swapped_games_without_colour_bias(self):
+        options = SimpleNamespace(opponent=ai_match.CURRENT, profile="paper_2022",
+                                  opponent_profile="paper_2022", openings=3, native=True,
+                                  opponent_native=True, depth=2, time_ms=10000, max_plies=180)
+        report = ai_match.run(options)
+        self.assertEqual(report["current"]["timeouts"] + report["opponent"]["timeouts"], 0)
+        self.assertEqual(report["paired"]["scored_pairs"], 3)
+        self.assertEqual(report["paired"]["score_rate"], 0.5)
+        self.assertEqual(report["paired"]["pair_scores"]["1"], 3)
+        for first, second in zip(report["games"][::2], report["games"][1::2]):
+            for field in ("move", "depth", "score", "nodes"):
+                self.assertEqual([m[field] for m in first["moves"]], [m[field] for m in second["moves"]])
+
     def test_help_and_mutually_exclusive_opening_modes(self):
         with patch("sys.argv", ["ai_match.py", "--help"]), patch("sys.stdout", io.StringIO()) as out:
             with self.assertRaises(SystemExit) as exit_code:
