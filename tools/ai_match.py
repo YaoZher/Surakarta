@@ -15,6 +15,7 @@ from hashlib import sha256
 from importlib import import_module, util
 import json
 from pathlib import Path
+import sqlite3
 import sys
 from time import perf_counter
 
@@ -22,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 from engine import BoardState, Color, Move
+from tools.match_checkpoint import checkpoint, save_game, saved_games
 from tools.match_openings import generated_openings, notation
 from tools.match_stats import summarize_pairs
 
@@ -207,18 +209,45 @@ def describe_engine(path, role, settings):
     return info
 
 
-def run(options):
-    games = []
+def check_build(path, package, info):
+    if engine_hash(path) != info["engine_sha256"]:
+        raise ValueError(f"Python engine changed during match at {path}")
+    if info["backend"] == "native":
+        digest = sha256(package.native.LIBRARY.read_bytes()).hexdigest()
+        if digest != info["native_library_sha256"]:
+            raise ValueError(f"C++ library changed during match at {path}")
+
+
+def run(options, *, progress=None):
     openings, plan = schedule(options)
     paths = {"current": CURRENT, "opponent": options.opponent}
     settings = {role: player_settings(options, role) for role in paths}
     engines = {role: describe_engine(path, role, settings[role]) for role, path in paths.items()}
-    for opening in openings:
-        for black in ("current", "opponent"):
+    config = {
+        "referee_sha256": sha256(Path(__file__).read_bytes()).hexdigest(),
+        "schedule": plan, "endgame_bonus": getattr(options, "endgame_bonus", True),
+        "depth": options.depth, "time_ms": options.time_ms, "max_plies": options.max_plies,
+    }
+    games = []
+    fixtures = [(black, line) for line in openings for black in ("current", "opponent")]
+    with checkpoint(getattr(options, "checkpoint", None), {**config, **engines}) as db:
+        for index, game in enumerate(saved_games(db, len(fixtures))):
+            black, opening = fixtures[index]
+            games.append(replay_game(game, black, opening, options))
+        if games and progress:
+            progress(len(games), len(fixtures), True)
+        for index in range(len(games), len(fixtures)):
+            black, opening = fixtures[index]
             with load_engine(CURRENT, "current") as a, load_engine(options.opponent, "opponent") as b:
                 players = {"current": Player(a, **settings["current"]),
                            "opponent": Player(b, **settings["opponent"])}
-                games.append(play(players, black, opening, options))
+                game = play(players, black, opening, options)
+                for role, path in paths.items():
+                    check_build(path, players[role].package, engines[role])
+            save_game(db, index, game)
+            games.append(game)
+            if progress:
+                progress(len(games), len(fixtures), False)
             # Dynamic module objects and their large move caches form cycles.
             # Collect between games, outside either player's timed search.
             del players, a, b
@@ -226,10 +255,8 @@ def run(options):
 
     results = Counter(game["result"] for game in games)
     report = {
-        "schedule": plan,
+        **config,
         "paired": summarize_pairs(games),
-        "endgame_bonus": getattr(options, "endgame_bonus", True),
-        "depth": options.depth, "time_ms": options.time_ms, "max_plies": options.max_plies,
         "current_results": {key: results[key] for key in ("win", "draw", "loss", "unresolved")},
         "games": games,
     }
@@ -247,6 +274,11 @@ def run(options):
             "mean_ms": round(sum(m["elapsed_ms"] for m in samples) / total, 3) if total else None,
         }
     return report
+
+
+def show_progress(done, total, restored):
+    action = "Restored" if restored else "Completed"
+    print(f"{action} {done}/{total} games", file=sys.stderr, flush=True)
 
 
 def main():
@@ -270,17 +302,23 @@ def main():
     parser.add_argument("--seed", type=int, help="opening seed for --pairs (default: 0)")
     parser.add_argument("--opening-plies", type=int, help="moves per generated opening (default: 8)")
     parser.add_argument("--output", type=Path, help="UTF-8 JSON file, defaults to stdout")
+    parser.add_argument("--checkpoint", type=Path, help="save or resume games in a local SQLite file")
     options = parser.parse_args()
     if min(options.depth, options.time_ms, options.max_plies) < 1:
         parser.error("depth, time-ms and max-plies must be positive")
     options.opponent_profile = options.opponent_profile or options.profile
     try:
-        report = run(options)
+        if options.output and options.checkpoint and options.output.resolve() == options.checkpoint.resolve():
+            parser.error("--output and --checkpoint require distinct paths")
+        report = run(options, progress=show_progress if options.checkpoint or options.pairs else None)
         if options.output:
+            options.output.parent.mkdir(parents=True, exist_ok=True)
             options.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
             del report["games"]
-    except (ValueError, OSError, RuntimeError) as error:
+    except (ValueError, OSError, RuntimeError, sqlite3.Error) as error:
         parser.exit(1, json.dumps({"error": str(error)}) + "\n")
+    except KeyboardInterrupt:
+        parser.exit(130, "Match interrupted.\n")
     print(json.dumps(report, indent=2))
 
 
