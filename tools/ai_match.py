@@ -23,6 +23,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 from engine import BoardState, Color, Move
 from tools.match_openings import generated_openings, notation
+from tools.match_stats import summarize_pairs
 
 OPENINGS = ((), ("A2B3", "C5D4"), ("D2C3", "E5D4", "C3C4", "C6C4", "E2E3", "E6E5"))
 CURRENT = ROOT / "engine"
@@ -194,6 +195,7 @@ def run(options):
     results = Counter(game["result"] for game in games)
     report = {
         "schedule": plan,
+        "paired": summarize_pairs(games),
         "depth": options.depth, "time_ms": options.time_ms, "max_plies": options.max_plies,
         "current_results": {key: results[key] for key in ("win", "draw", "loss", "unresolved")},
         "games": games,

@@ -79,6 +79,9 @@ class OfflineMatchTests(unittest.TestCase):
             report = ai_match.run(options)
             self.assertEqual(collect.call_count, 2 * options.openings)
         self.assertEqual(report["current_results"]["unresolved"], 2 * options.openings)
+        self.assertEqual(report["paired"]["unresolved_pairs"], options.openings)
+        self.assertIsNone(report["paired"]["score_rate"])
+        self.assertEqual(report["paired"]["by_color"]["red"]["unresolved"], options.openings)
         for i, opening in enumerate(ai_match.OPENINGS):
             games = report["games"][2*i:2*i+2]
             self.assertEqual([g["black"] for g in games], ["current", "opponent"])
