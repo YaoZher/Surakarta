@@ -8,6 +8,24 @@ from tools import ai_match
 
 
 class OfflineMatchTests(unittest.TestCase):
+    def test_phase_adjustment_and_optional_endgame_depth_are_recorded(self):
+        with ai_match.load_engine(ai_match.CURRENT, "test") as package:
+            player = ai_match.Player(package, "baseline")
+            options = SimpleNamespace(depth=1, time_ms=1000)
+            _, opening = player.choose(options, 0)
+            self.assertEqual(opening["effective_ms"], 600)
+            self.assertEqual(opening["target_depth"], 1)
+            self.assertIn("score", opening)
+            self.assertGreater(opening["qnodes"], 0)
+            player.board = package.BoardState.from_rows(
+                ["..B...", "......", "...RB.", ".R....", "......", "......"], package.Color.RED)
+            _, endgame = player.choose(options, 0)
+            self.assertEqual(endgame["effective_ms"], 800)
+            self.assertEqual(endgame["target_depth"], 5)
+            options.endgame_bonus = False
+            _, fixed = player.choose(options, 0)
+            self.assertEqual(fixed["target_depth"], 1)
+
     def test_generated_schedule_runs_two_games_per_line_and_preserves_odd_plies(self):
         options = SimpleNamespace(opponent=ai_match.CURRENT, profile="baseline",
                                   opponent_profile="baseline", pairs=2, seed=17, opening_plies=3,

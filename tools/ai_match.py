@@ -91,10 +91,16 @@ class Player:
         self.board = self.board.apply(self.package.Move(move.start, move.end, move.is_capture))
 
     def choose(self, options, quiet):
-        limits = self.package.search.SearchLimits(
+        limits_type = self.package.search.SearchLimits
+        overrides = {}
+        if not getattr(options, "endgame_bonus", True):
+            if not hasattr(limits_type, "endgame_bonus"):
+                raise ValueError("This engine cannot disable endgame bonuses")
+            overrides["endgame_bonus"] = False
+        limits = limits_type(
             max_depth=options.depth, time_ms=options.time_ms, move_count=self.board.ply // 2 + 1,
             full_history=tuple(self.history), recent_hashes=tuple(self.history[-8:]),
-            no_capture_plies=quiet, no_capture_limit=80,
+            no_capture_plies=quiet, no_capture_limit=80, **overrides,
         )
         start = perf_counter()
         result = self.searcher.search(self.board, limits)
@@ -102,6 +108,10 @@ class Player:
         return result.move, {
             "elapsed_ms": round(elapsed, 3), "depth": self.searcher.stats.completed_depth,
             "nodes": result.nodes, "timed_out": result.timed_out,
+            "qnodes": getattr(self.searcher.stats, "qnodes", 0), "score": result.score,
+            "target_depth": limits.target_depth(self.board) if hasattr(limits, "target_depth") else None,
+            "effective_ms": (limits.effective_time_ms(self.board)
+                             if hasattr(limits, "effective_time_ms") else None),
             "lmr_reductions": getattr(self.searcher.stats, "lmr_reductions", 0),
             "lmr_researches": getattr(self.searcher.stats, "lmr_researches", 0),
         }
@@ -196,6 +206,7 @@ def run(options):
     report = {
         "schedule": plan,
         "paired": summarize_pairs(games),
+        "endgame_bonus": getattr(options, "endgame_bonus", True),
         "depth": options.depth, "time_ms": options.time_ms, "max_plies": options.max_plies,
         "current_results": {key: results[key] for key in ("win", "draw", "loss", "unresolved")},
         "games": games,
@@ -208,6 +219,7 @@ def run(options):
             "lmr_reductions": sum(m["lmr_reductions"] for m in samples),
             "lmr_researches": sum(m["lmr_researches"] for m in samples),
             "moves": total, "nodes": sum(m["nodes"] for m in samples),
+            "qnodes": sum(m["qnodes"] for m in samples),
             "timeouts": sum(m["timed_out"] for m in samples),
             "mean_depth": round(sum(m["depth"] for m in samples) / total, 3) if total else None,
             "mean_ms": round(sum(m["elapsed_ms"] for m in samples) / total, 3) if total else None,
@@ -225,6 +237,8 @@ def main():
     parser.add_argument("--opponent-native", action="store_true", help="require C++ for the opponent")
     parser.add_argument("--opponent-lmr", action="store_true", help="enable LMR for the opponent")
     parser.add_argument("--depth", type=int, default=2, help="base depth, before engine endgame bonuses")
+    parser.add_argument("--no-endgame-bonus", dest="endgame_bonus", action="store_false",
+                        help="use the same target depth in all phases for both players")
     parser.add_argument("--time-ms", type=int, default=50, help="budget per search")
     parser.add_argument("--max-plies", type=int, default=120, help="AI moves per game after opening")
     group = parser.add_mutually_exclusive_group()
