@@ -312,8 +312,8 @@ def main():
     parser.add_argument("--max-plies", type=int, default=120, help="AI moves per game after opening")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--openings", type=int, choices=range(1, len(OPENINGS) + 1),
-                       default=len(OPENINGS), help="number of built-in openings (default: all)")
-    group.add_argument("--pairs", type=int, help="generate 1–1000 distinct openings, two games each")
+                       help="number of built-in openings (default: all)")
+    group.add_argument("--pairs", type=int, help="generate 1-1000 distinct openings, two games each")
     parser.add_argument("--seed", type=int, help="opening seed for --pairs (default: 0)")
     parser.add_argument("--opening-plies", type=int, help="moves per generated opening (default: 8)")
     parser.add_argument("--output", type=Path, help="UTF-8 JSON file, defaults to stdout")

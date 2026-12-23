@@ -1,4 +1,5 @@
 """Offline matches must use the referee's rules regardless of search version."""
+import io
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -8,6 +9,20 @@ from tools import ai_match
 
 
 class OfflineMatchTests(unittest.TestCase):
+    def test_help_and_mutually_exclusive_opening_modes(self):
+        with patch("sys.argv", ["ai_match.py", "--help"]), patch("sys.stdout", io.StringIO()) as out:
+            with self.assertRaises(SystemExit) as exit_code:
+                ai_match.main()
+            self.assertEqual(exit_code.exception.code, 0)
+            self.assertIn(b"--pairs", out.getvalue().encode("ascii"))
+        args = ["ai_match.py", "--openings", str(len(ai_match.OPENINGS)), "--pairs", "1"]
+        with patch("sys.argv", args), patch("sys.stderr", io.StringIO()), patch.object(ai_match, "run") as run:
+            with self.assertRaises(SystemExit) as exit_code:
+                ai_match.main()
+            self.assertEqual(exit_code.exception.code, 2)
+            run.assert_not_called()
+        self.assertEqual(ai_match.schedule(SimpleNamespace(openings=None))[0], ai_match.OPENINGS)
+
     def test_replay_verifies_every_move_and_the_verdict(self):
         settings = SimpleNamespace(max_plies=2)
         game = {"opening": [], "black": "current", "red": "opponent",
