@@ -167,7 +167,7 @@ LMR 预览版以 `ac9e034` 为基线，使用 `paper_2022` 和对照工具中的
 
 ### 搜索性能对照
 
-编译后可以在同一份代码中比较两种引擎。命令行工具默认使用 Python，`--native` 要求当前方使用 C++，对照方继续用 Python。库不可用时评测会报错。第一条严格检查六个固定局面的深度、落子、评分和节点数。第二条比较 500 毫秒内完成的层数。第三条用三组开局交换先后手。
+编译后可以在同一份代码中比较两种引擎。命令行工具默认使用 Python，以下命令通过 `--native` 要求当前方使用 C++，对照方继续用 Python。库不可用时评测会报错。第一条严格检查六个固定局面的深度、落子、评分和节点数。第二条比较 500 毫秒内完成的层数。第三条用三组开局交换先后手。
 
 ```sh
 python -B tools/ai_benchmark.py --baseline engine --native --depth 5 --repeats 4
@@ -212,6 +212,33 @@ python -B tools/ai_match.py --opponent ../old/engine --depth 5 --time-ms 250 --m
 
 三组固定开局分别交换先后手，当前版本负责裁定。输出按当前引擎视角统计胜、和、负、未决，并保留逐手耗时、完成深度和节点数。达到手数上限记为未决。单步为软预算，`timed_out` 表示搜索在完成目标深度前停止，不计作对局超时判负。短时对局易受机器负载影响，评估棋力时需要更多独立开局与正式比赛时限。
 
+### 批量对弈与棋力评测
+
+比较估值时，建议双方使用同一后端、相同深度和预算，只改变待测的一项。以下命令需要先编译 C++。在 Windows 项目根目录的 PowerShell 中运行可比较 `paper_2022` 与 `baseline`。双方各执黑、红 100 局。Linux 可将开头的解释器换成 `.venv/bin/python`。
+
+```powershell
+.\.venv\Scripts\python.exe -B tools/ai_match.py --native --opponent-native --pairs 100 --seed 20261223 --opening-plies 8 --profile paper_2022 --opponent-profile baseline --depth 4 --time-ms 1000 --no-endgame-bonus --max-plies 400 --output output/ai_match/paper_vs_baseline_20261223.json --markdown output/ai_match/paper_vs_baseline_20261223.md --checkpoint output/ai_match/paper_vs_baseline_20261223.sqlite
+```
+
+评测串行运行，每盘重新加载双方引擎，进度写入标准错误流。没有编译器时可去掉两个原生引擎选项，改用 Python，并给三份输出换一组文件名。试跑时可用 `--pairs 3 --depth 2` 替换相应参数。自对弈时去掉 `--opponent-profile baseline`，双方就会使用相同估值。
+
+| 参数 | 用途 |
+|---|---|
+| `--pairs N` | 生成 1 至 1000 组开局，每组换色两局。与内置开局选项 `--openings` 互斥 |
+| `--seed`、`--opening-plies` | 固定生成器种子和预走手数，默认 0 和 8，预走范围为 1 至 32 手。只用于生成开局 |
+| `--native`、`--opponent-native` | 分别要求当前方和对照方用 C++。两个参数都省略时双方用 Python |
+| `--lmr`、`--opponent-lmr` | 分别启用双方的后期走法缩减，默认均关闭 |
+| `--no-endgame-bonus` | 双方关闭残局额外加深。目标深度仍受时间和提前发现必胜走法影响 |
+| `--time-ms`、`--max-plies` | 每手基础预算和预走后的手数上限。评测没有整局总钟。基础预算达到 800 毫秒时，引擎按阶段调整 |
+
+生成器按合法走法采样，排除线路中的重复局面与终局，要求预走结束时双方子数相同，并去除重复落点局面及其左右镜像。子数相同仍可能有战术优势，因此双方使用同一条线路交换执色。预走过短、可用开局不足时，增加预走手数或减少组数。种子固定开局，限时搜索仍受设备和负载影响。
+
+**中断后重新运行同一命令**。指定 `--checkpoint` 后，每盘完成即写入 SQLite。重启时会校验配置、开局、裁判、双方引擎源码及所用动态库，再重放已完成的对局。中断的那一盘从开局重新下，已完成的比赛可直接重新生成报告。同一个进度文件一次只供一个进程写入。改变配置、重新编译导致库内容变化或计划重新跑一遍时，换用新的文件名。
+
+**先读 Markdown 摘要，再查 JSON 棋谱**。胜、和、负各得 1、0.5、0 分。只有两局都有结果的组进入配对得分率，分母为计分组数乘以 2。含未决对局的组单列，分色结果仍统计所有单局。双侧精确符号检验以开局组为单位，排除平分组，检查赢组和输组的方向偏差。它假定各组独立，不能单凭一个 p 值断定棋力差距。小样本、未决组多或开局相似时，建议换新种子复核。
+
+JSON 保留每局的 `opening` 和 `moves`，坐标从左上角 A1 到右下角 F6。逐手记录行棋方视角的评分、目标和实际深度、单步有效预算、耗时、主搜索节点 `nodes`、静态搜索节点 `qnodes` 及缩减统计。双方报告记录后端和校验值。未指定 `--output` 时完整 JSON 输出到终端。
+
 ## 项目结构
 
 ```text
@@ -225,6 +252,7 @@ python -B tools/ai_match.py --opponent ../old/engine --depth 5 --time-ms 250 --m
 │   └── Element/            # AI 适配器和界面组件
 ├── engine/                 # 独立棋盘、规则、估值、搜索与计时
 ├── native/                 # 可选 C++17 搜索引擎及动态库接口
+├── tools/                  # 原生编译、定深对照、批量换色评测与报告
 ├── networking/             # 权威房间服务与非阻塞客户端
 ├── server/                 # 独立服务入口、Docker 和源码包导出
 ├── tests/                  # 真实双端房间、重连、界面与客户端测试
