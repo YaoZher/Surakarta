@@ -134,15 +134,41 @@ def engine_hash(path):
     return digest.hexdigest()
 
 
+def player_settings(options, role):
+    prefix = "" if role == "current" else "opponent_"
+    return {
+        "profile": getattr(options, prefix + "profile"),
+        "lmr": getattr(options, prefix + "lmr", False),
+        "native": getattr(options, prefix + "native", False),
+    }
+
+
+def describe_engine(path, role, settings):
+    """Validate both configurations before the first game, including strict C++ loading."""
+    info = {
+        "profile": settings["profile"], "engine_sha256": engine_hash(path),
+        "search_sha256": sha256((path / "search.py").read_bytes()).hexdigest(),
+        "backend": "native" if settings["native"] else "python", "lmr": settings["lmr"],
+    }
+    with load_engine(path, role) as package:
+        Player(package, **settings)
+        if settings["native"]:
+            lib = package.native
+            info["native_source_sha256"] = lib.library().sa_source_id().decode("ascii")
+            info["native_library_sha256"] = sha256(lib.LIBRARY.read_bytes()).hexdigest()
+    return info
+
+
 def run(options):
     games = []
-    lmr = getattr(options, "lmr", False)
-    native = getattr(options, "native", False)
+    paths = {"current": CURRENT, "opponent": options.opponent}
+    settings = {role: player_settings(options, role) for role in paths}
+    engines = {role: describe_engine(path, role, settings[role]) for role, path in paths.items()}
     for opening in OPENINGS[:options.openings]:
         for black in ("current", "opponent"):
             with load_engine(CURRENT, "current") as a, load_engine(options.opponent, "opponent") as b:
-                players = {"current": Player(a, options.profile, lmr=lmr, native=native),
-                           "opponent": Player(b, options.opponent_profile)}
+                players = {"current": Player(a, **settings["current"]),
+                           "opponent": Player(b, **settings["opponent"])}
                 games.append(play(players, black, opening, options))
             # Dynamic module objects and their large move caches form cycles.
             # Collect between games, outside either player's timed search.
@@ -155,17 +181,13 @@ def run(options):
         "current_results": {key: results[key] for key in ("win", "draw", "loss", "unresolved")},
         "games": games,
     }
-    for role, path, profile in (("current", CURRENT, options.profile),
-                                ("opponent", options.opponent, options.opponent_profile)):
+    for role, info in engines.items():
         samples = [m for game in games for m in game["moves"] if m["player"] == role]
         total = len(samples)
         report[role] = {
-            "profile": profile, "engine_sha256": engine_hash(path),
-            "backend": "native" if role == "current" and native else "python",
-            "lmr": role == "current" and lmr,
+            **info,
             "lmr_reductions": sum(m["lmr_reductions"] for m in samples),
             "lmr_researches": sum(m["lmr_researches"] for m in samples),
-            "search_sha256": sha256((path / "search.py").read_bytes()).hexdigest(),
             "moves": total, "nodes": sum(m["nodes"] for m in samples),
             "timeouts": sum(m["timed_out"] for m in samples),
             "mean_depth": round(sum(m["depth"] for m in samples) / total, 3) if total else None,
@@ -181,6 +203,8 @@ def main():
     parser.add_argument("--lmr", action="store_true", help="enable LMR for the current player only")
     parser.add_argument("--native", action="store_true", help="require C++ for the current player only")
     parser.add_argument("--opponent-profile", help="default: same as --profile")
+    parser.add_argument("--opponent-native", action="store_true", help="require C++ for the opponent")
+    parser.add_argument("--opponent-lmr", action="store_true", help="enable LMR for the opponent")
     parser.add_argument("--depth", type=int, default=2, help="base depth, before engine endgame bonuses")
     parser.add_argument("--time-ms", type=int, default=50, help="budget per search")
     parser.add_argument("--max-plies", type=int, default=120, help="AI moves per game after opening")

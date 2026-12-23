@@ -3,11 +3,35 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from engine import Move
+from engine import Move, native
 from tools import ai_match
 
 
 class OfflineMatchTests(unittest.TestCase):
+    @unittest.skipUnless(native.LIBRARY.is_file(), "build both native players first")
+    def test_dual_native_keeps_profiles_and_options_when_colours_swap(self):
+        options = SimpleNamespace(opponent=ai_match.CURRENT, profile="paper_2022",
+                                  opponent_profile="baseline", openings=1, native=True,
+                                  opponent_native=True, opponent_lmr=True, depth=2,
+                                  time_ms=2000, max_plies=2)
+        report = ai_match.run(options)
+        for role in ("current", "opponent"):
+            self.assertEqual(report[role]["backend"], "native")
+            self.assertEqual(report[role]["moves"], 2)
+            self.assertEqual(len(report[role]["native_library_sha256"]), 64)
+            self.assertEqual(report[role]["native_source_sha256"],
+                             native.source_id(ai_match.ROOT / "native").decode("ascii"))
+        self.assertEqual(report["opponent"]["profile"], "baseline")
+        self.assertTrue(report["opponent"]["lmr"])
+        self.assertFalse(report["current"]["lmr"])
+
+    def test_invalid_opponent_is_detected_before_play(self):
+        options = SimpleNamespace(opponent=ai_match.CURRENT, profile="baseline",
+                                  opponent_profile="nonexistent", openings=1)
+        with patch.object(ai_match, "play") as play, self.assertRaisesRegex(ValueError, "unknown"):
+            ai_match.run(options)
+        play.assert_not_called()
+
     def test_native_benchmark_never_silently_compares_two_python_players(self):
         with ai_match.load_engine(ai_match.CURRENT, "test") as package:
             with patch.object(package.native, "library", side_effect=package.native.NativeError("unavailable")):
