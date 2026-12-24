@@ -9,8 +9,16 @@ namespace surakarta {
 // the Python engine. This keeps tunable profiles and saved histories shared.
 struct Evaluation {
     int piece, mobility, capture, capture_boost, target, target_boost;
-    int end_material, end_capture, late_mobility, late_target;
+    int end_material, end_capture, late_mobility, late_target, safe_target;
     int squares[36];
+
+    static bool recapturable(Bits occupied, Bits defenders, Bits dest) {
+        // Generate replies in their actual direction. A crossing can revisit
+        // the source, so reversing the capture path is not equivalent.
+        for (; defenders; defenders &= defenders - 1)
+            if (position_detail::targets(first_square(defenders), occupied, dest)) return true;
+        return false;
+    }
 
     int score(const Position& p, int quiet) const {
         const int own = popcount(p.own()), enemy = popcount(p.enemy());
@@ -21,15 +29,24 @@ struct Evaluation {
         for (int sign : {1, -1}) {
             Bits sources = sign == 1 ? p.own() : p.enemy();
             const Bits other = sign == 1 ? p.enemy() : p.own();
-            Bits threatened = 0;
+            Bits threatened = 0, safe = 0;
             for (; sources; sources &= sources - 1) {
                 int from = first_square(sources);
                 value += sign * squares[from];
                 Bits hits = position_detail::targets(from, p.black | p.red, other);
                 captures += sign * popcount(hits);
                 threatened |= hits;
+                if (safe_target && hits) {
+                    // The destination remains occupied, now by the capturer.
+                    const Bits occupied = (p.black | p.red) & ~(Bits{1} << from);
+                    for (Bits pending = hits & ~safe; pending; pending &= pending - 1) {
+                        const Bits dest = pending & -pending;
+                        if (!recapturable(occupied, other & ~dest, dest)) safe |= dest;
+                    }
+                }
             }
             targets += sign * popcount(threatened);
+            if (safe_target) value += sign * safe_target * popcount(safe);
         }
         mobility_delta += captures;
         const int boost = std::clamp(quiet, 0, 80);

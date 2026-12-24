@@ -20,7 +20,7 @@ static bool valid(Position p) {
 }
 
 API int sa_version(int config_size, int stats_size) {
-    return config_size == sizeof(Config) && stats_size == sizeof(Stats) ? 1 : 0;
+    return config_size == sizeof(Config) && stats_size == sizeof(Stats) ? 2 : 0;
 }
 
 // The probe is also used by the differential tests to check both colors,

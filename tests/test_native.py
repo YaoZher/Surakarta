@@ -63,6 +63,13 @@ class NativeTests(unittest.TestCase):
             with self.assertRaisesRegex(native.NativeError, "Rebuild"):
                 native._open(native.LIBRARY)
 
+    def test_previous_config_layout_is_rejected_before_search(self):
+        with patch("engine.native.c.CDLL") as loader:
+            loader.return_value.sa_version.return_value = 1
+            with self.assertRaisesRegex(native.NativeError, "ABI"):
+                native._open(native.LIBRARY)
+            loader.return_value.sa_create.assert_not_called()
+
     def pair(self, **kwargs):
         return [Searcher(backend=name, defensive_extension_limit=0, paper_opening_ordering=True,
                          **kwargs) for name in ("python", "native")]
@@ -102,6 +109,23 @@ class NativeTests(unittest.TestCase):
                 self.compare(pair, board, limits)
                 self.compare(pair, board, replace(limits, max_depth=2))
                 self.compare(pair, board, limits)
+
+    def test_safe_targets_match_python_after_perspective_and_profile_changes(self):
+        paper = EVAL_PROFILES["paper_2022"]
+        trial = replace(paper, safe_target=80)
+        pair = self.pair(eval_weights=trial)
+        for rows in ("...... .B.... ...... .RR... ...... ..B...",
+                     "...... ...... ...RRB B..... ...... B.....",
+                     "...... ...R.. ...... ...B.R ...... ....B.",
+                     POSITIONS["middle"][0]):
+            for side in (Color.BLACK, Color.RED):
+                board = BoardState.from_rows(rows.split(), side)
+                limits = SearchLimits(3, 30000, endgame_bonus=False)
+                for w in (trial, paper):
+                    for ai in pair:
+                        ai.eval_weights = w
+                    self.assertEqual(native.probe(board, pair[1], limits)[1], evaluate(board, weights=w))
+                    self.compare(pair, board, limits)
 
     def test_repetition_and_last_piece_escape(self):
         start = BoardState.from_rows([".R....", "BR....", "......", "......", "....R.", "......"], Color.RED)

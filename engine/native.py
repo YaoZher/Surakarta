@@ -30,7 +30,7 @@ _KEYS = _Keys(*(key for side in (Color.BLACK, Color.RED)
 
 class _Config(c.Structure):
     _fields_ = [
-        ("coefficients", _I * 10), ("squares", _I * 36), ("quiet_limit", _I),
+        ("coefficients", _I * 11), ("squares", _I * 36), ("quiet_limit", _I),
         ("max_qdepth", _I), ("capacity", _I), ("use_lmr", _I), ("scale", _D), ("keys", _Keys),
     ]
 
@@ -45,8 +45,6 @@ class _Stats(c.Structure):
 
 def _configure(ai, limits):
     w = ai.eval_weights
-    if w.safe_target:
-        raise NativeError("Safe capture evaluation requires Python")
     # Compute integer means here, preserving Python floor division.
     coeff = (
         w.piece_value, w.mobility, (w.capture_opportunity + w.enemy_capture_threat) // 2,
@@ -54,7 +52,7 @@ def _configure(ai, limits):
         (w.target_diversity + w.enemy_target_threat) // 2
         + (w.own_piece_under_threat + w.enemy_piece_under_threat) // 2,
         w.target_attack_boost, w.endgame_material, w.endgame_capture_delta,
-        w.long_no_capture_mobility, w.long_no_capture_target,
+        w.long_no_capture_mobility, w.long_no_capture_target, w.safe_target,
     )
     rows = _position_rows(w.paper_position_blend, w.inner_ring_control,
                           w.outer_ring_control, w.center_control)
@@ -84,7 +82,7 @@ def _open(path):
             return func
 
         version = bind("version", _I, _I, _I)
-        if version(c.sizeof(_Config), c.sizeof(_Stats)) != 1:
+        if version(c.sizeof(_Config), c.sizeof(_Stats)) != 2:
             raise NativeError("Incompatible native engine ABI")
         if bind("source_id", c.c_char_p)() != source_id(path.parents[1] / "native"):
             raise NativeError("Native sources have changed. Rebuild with tools/build_native.py")
