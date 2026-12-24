@@ -109,6 +109,7 @@ private:
             return score == other.score ? index > other.index : score < other.score;
         }
     };
+    std::array<std::vector<Candidate>, 64> heaps;
 
 public:
     // Take a snapshot of history and killer bonuses before searching the
@@ -116,12 +117,13 @@ public:
     class Picker {
         Position position;
         double scale;
-        std::vector<Candidate> heap;
+        std::vector<Candidate>& heap;
 
     public:
         Picker(Ordering& ordering, const Position& p, const std::vector<Move>& moves,
                Move hint, int ply, bool quiescence)
-            : position(p), scale(ordering.scale) {
+            : position(p), scale(ordering.scale), heap(ordering.heaps[ply]) {
+            heap.clear();
             heap.reserve(moves.size());
             for (Move move : moves) {
                 auto score = ordering.base_score(move, hint, ply, quiescence);
@@ -161,15 +163,14 @@ public:
         return Picker(*this, p, moves, hint, ply, quiescence);
     }
 
-    std::vector<Move> ordered(const Position& p, std::vector<Move> moves, Move hint,
-                              int ply, bool quiescence = false) {
+    void order(const Position& p, std::vector<Move>& moves, Move hint,
+               int ply, bool quiescence = false) {
         if (moves.size() <= 1) {
             if (!moves.empty() && is_killer(moves[0], ply)) ++killer_hits;
-            return moves;
+            return;
         }
         auto queue = picker(p, moves, hint, ply, quiescence);
         for (Move& move : moves) queue.next(move);
-        return moves;
     }
 };
 

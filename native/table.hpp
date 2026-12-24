@@ -49,7 +49,9 @@ class Table {
     std::deque<const Map::value_type*> oldest;
     std::size_t limit;
 public:
-    explicit Table(int capacity) : limit(capacity) {}
+    explicit Table(int capacity) : limit(capacity) {
+        entries.reserve(std::min<std::size_t>(capacity, 4096));
+    }
 
     const Entry* find(const Key& key, Stats& stats) const {
         if (!limit) return nullptr;
@@ -64,8 +66,10 @@ public:
             ++stats.tt_rejected;
             return;
         }
-        auto it = entries.find(key);
-        if (it != entries.end()) {
+        // The new node is not yet in the FIFO, so a full table still
+        // chooses a victim among exactly the same eight old entries.
+        auto [it, inserted] = entries.try_emplace(std::move(key), entry);
+        if (!inserted) {
             if (it->second.depth > entry.depth) {
                 ++stats.tt_rejected;
                 return;
@@ -74,7 +78,7 @@ public:
             ++stats.tt_replacements;
             return;
         }
-        if (entries.size() == limit) {
+        if (entries.size() > limit) {
             auto victim = std::min_element(oldest.begin(), oldest.begin() + std::min<std::size_t>(8, limit),
                 [](auto a, auto b) { return a->second.depth < b->second.depth; });
             auto node = entries.find((*victim)->first);
@@ -82,7 +86,7 @@ public:
             entries.erase(node);
             ++stats.tt_replacements;
         }
-        oldest.push_back(&*entries.emplace(std::move(key), entry).first);
+        oldest.push_back(&*it);
     }
 };
 

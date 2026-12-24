@@ -20,7 +20,7 @@ static bool valid(Position p) {
 }
 
 API int sa_version(int config_size, int stats_size) {
-    return config_size == sizeof(Config) && stats_size == sizeof(Stats) ? 2 : 0;
+    return config_size == sizeof(Config) && stats_size == sizeof(Stats) ? 5 : 0;
 }
 
 // The probe is also used by the differential tests to check both colors,
@@ -31,7 +31,7 @@ API int sa_probe(const Config* cfg, Bits black, Bits red, int side, int quiet,
     if (!cfg || !valid(p) || !moves || !score || !hash || capacity < 0) return -1;
     auto legal = p.moves();
     if (legal.size() > static_cast<std::size_t>(capacity)) return -1;
-    *score = cfg->eval.score(p, quiet);
+    *score = cfg->score(p, quiet);
     *hash = cfg->hash(p);
     std::transform(legal.begin(), legal.end(), moves, [](Move m) { return m.id(); });
     return static_cast<int>(legal.size());

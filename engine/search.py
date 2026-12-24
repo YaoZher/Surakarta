@@ -5,12 +5,14 @@ import threading
 import time
 from collections import Counter, deque
 from collections.abc import Callable, Iterator
+from typing import TYPE_CHECKING
 from dataclasses import dataclass, field
 from functools import lru_cache
 from heapq import heapify, heappop, heappush
 from itertools import islice
 
-from .board import BoardState, Color, opponent
+from .board import BOARD_MASK, SQUARE_BITS, BoardState, Color, opponent
+from .rules import has_quiet_move
 from .eval_config import DEFAULT_EVAL_WEIGHTS, EvalWeights
 from .evaluate import WIN_SCORE, evaluate, terminal_score
 from .move import Move
@@ -19,11 +21,31 @@ from .opening_book import OpeningBook
 from .paper_strategy import opening_order_bonuses
 from .zobrist import hash_board
 
+if TYPE_CHECKING:
+    from .nnue import Accumulators
+
 EXACT = 0
 LOWER_BOUND = 1
 UPPER_BOUND = 2
 MOVE_ONLY = 3
 INF = 10_000_000
+
+
+def _winning_root(board, legal):
+    """Skip building child boards if the opponent can still slide a piece."""
+    enemy = board.bits(opponent(board.side_to_move))
+    empty = BOARD_MASK ^ (board.black_bits | board.red_bits)
+    for index, move in enumerate(legal, 1):
+        sr, sc = move.start
+        er, ec = move.end
+        target = SQUARE_BITS[er][ec]
+        after = enemy & ~target
+        if not after:
+            return index, move
+        free = (empty | SQUARE_BITS[sr][sc]) & ~target
+        if not has_quiet_move(after, free) and not board.apply(move).legal_captures():
+            return index, move
+    return 0, None
 
 # ── Module‑1: capture‑ordering table (ref: SIA evaluation, Winands 2015/2016) ──
 # Pieces on central squares are more valuable capture targets.
@@ -247,6 +269,8 @@ class Searcher:
     master: bool = False
     use_book: bool = False
     use_endgames: bool = False
+    neural: bool = False
+    nnue: bool = False
     active_backend: str = field(default="python", init=False)
     _busy: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False, compare=False)
     _native: Session | None = field(default=None, init=False, repr=False, compare=False)
@@ -261,6 +285,8 @@ class Searcher:
         default_factory=lambda: lru_cache(maxsize=8192)(evaluate),
         init=False, repr=False, compare=False,
     )
+    _neural_eval: Callable[..., int] | None = field(default=None, init=False, repr=False, compare=False)
+    _accumulators: Accumulators | None = field(default=None, init=False, repr=False, compare=False)
 
     def search(self, board: BoardState, limits: SearchLimits | None = None) -> SearchResult:
         # CDLL releases the GIL. Two calls must never mutate the same
@@ -276,6 +302,19 @@ class Searcher:
         limits = limits or SearchLimits()
         if self.backend not in ("python", "auto", "native"):
             raise ValueError(f"Unknown search backend: {self.backend}")
+        self._accumulators = None
+        if self.nnue:
+            if self.neural:
+                raise ValueError("Choose either neural or NNUE, not both")
+            from .nnue import BASE, load_model
+            if self.eval_weights != BASE:
+                raise ValueError("NNUE requires tuned_2026")
+            load_model()
+        elif self.neural:
+            from .neural import BASE, load_model
+            if self.eval_weights != BASE:
+                raise ValueError("The residual model requires tuned_2026")
+            load_model()
         self.active_backend = "python"
         self.stats = SearchStats()
         start_time = time.perf_counter()
@@ -290,6 +329,8 @@ class Searcher:
             self.reply_capture_penalty_scale,
             self.use_lmr,
             self.master,
+            self.neural,
+            self.nnue,
             self.backend,
             self.opening_book is not None,
         )
@@ -322,13 +363,13 @@ class Searcher:
         legal_moves = board.legal_moves()
         # A mate in one cannot be improved on, even with a larger budget.
         # Include quiet moves that seal the opponent's final escape.
-        for index, move in enumerate(legal_moves, 1):
-            if board.apply(move).winner() == board.side_to_move:
-                self.stats.nodes = index
-                self.stats.completed_depth = 1
-                self.stats.source = "immediate"
-                elapsed = (time.perf_counter() - start_time) * 1000.0
-                return SearchResult(move, WIN_SCORE - 1, 1, self.stats.nodes, elapsed, False)
+        index, move = _winning_root(board, legal_moves)
+        if move is not None:
+            self.stats.nodes = index
+            self.stats.completed_depth = 1
+            self.stats.source = "immediate"
+            elapsed = (time.perf_counter() - start_time) * 1000.0
+            return SearchResult(move, WIN_SCORE - 1, 1, self.stats.nodes, elapsed, False)
 
         # Probe only at a nonterminal root. Do not leak a book estimate or
         # a history-dependent WDL result into the regular transposition table.
@@ -351,15 +392,18 @@ class Searcher:
         self._root_opening_bonuses = (opening_order_bonuses(
             board, legal_moves, own_move_count=limits.move_count,
         ) if self.paper_opening_ordering else {})
-        ordered = self._order_moves(board, legal_moves, None, depth=1, recent_moves=limits.recent_moves,
-                                    opening_bonuses=self._root_opening_bonuses)
-        best_move = ordered[0]
-        if board.count(board.side_to_move) == 1:
-            # A capture can lose the last man on the very next reply.
-            # Keep the first safe fallback if the first iteration times out.
-            best_move = next(
-                (move for move in ordered if not board.apply(move).legal_captures()), best_move,
-            )
+        last_piece = board.count(board.side_to_move) == 1
+        if self.nnue and not last_piece and self.reply_capture_penalty_scale >= 0:
+            best_move = self._root_fallback(board, legal_moves, limits.recent_moves)
+        else:
+            ordered = self._order_moves(board, legal_moves, None, depth=1, recent_moves=limits.recent_moves,
+                                        opening_bonuses=self._root_opening_bonuses)
+            best_move = ordered[0]
+            if last_piece:
+                # Keep the first safe fallback if the first iteration times out.
+                best_move = next(
+                    (move for move in ordered if not board.apply(move).legal_captures()), best_move,
+                )
         best_score = -INF
         completed_depth = 0
         timed_out = False
@@ -530,6 +574,9 @@ class Searcher:
                     raise
                 # Retry this iteration in Python using the original deadline.
                 self.active_backend = "python"
+        if self.nnue and self._accumulators is None:
+            from .nnue import Accumulators
+            self._accumulators = Accumulators(board)
         best_score = -INF
         best_move: Move | None = None
         key = self._tt_key(board, limits.no_capture_plies)
@@ -551,6 +598,8 @@ class Searcher:
         ):
             self._check_time(deadline)
             child = board.apply(move)
+            if self.nnue:
+                self._accumulators.advance(0, move)
             child_no_capture = 0 if move.is_capture else limits.no_capture_plies + 1
             # After a capture no earlier position can recur, even if the
             # pieces return to their old squares.
@@ -604,7 +653,7 @@ class Searcher:
 
     def _lmr_allowed(
         self, board: BoardState, depth: int, alpha: int, no_capture_plies: int,
-        path: tuple[int, ...], occurrences: int, limits: SearchLimits,
+        path: tuple[int, ...], occurrences: int, limits: SearchLimits, ply: int | None = None,
     ) -> bool:
         """Protect tactical positions and branches in reach of a draw."""
         if (self.defensive_extension_limit or self._prior_repeated
@@ -616,7 +665,7 @@ class Searcher:
         if min(black, red) <= 2 or black + red <= ENDGAME_DEPTH_THRESHOLD:
             return False
         return (not self._has_threatened_piece(board)
-                and self._evaluate(board, no_capture_plies) + LMR_MARGIN <= alpha)
+                and self._evaluate(board, no_capture_plies, ply) + LMR_MARGIN <= alpha)
 
     def _negamax(
         self,
@@ -684,6 +733,8 @@ class Searcher:
         quiet_history = path_history + (board_hash,)
         skips_before = self.stats.lmr_skips
         for move, child in self._ordered_children(board, moves, tt_move, ply, limits.recent_moves):
+            if self.nnue:
+                self._accumulators.advance(ply, move)
             child_no_capture = 0 if move.is_capture else no_capture_plies + 1
             child_history = () if move.is_capture else quiet_history
             if searched == 0:
@@ -696,7 +747,7 @@ class Searcher:
                 self.stats.pvs_searches += 1
                 if reduce_late and searched == LMR_FULL_MOVES:
                     reduce_late = self._lmr_allowed(
-                        board, depth, alpha, no_capture_plies, path_history, occurrences, limits,
+                        board, depth, alpha, no_capture_plies, path_history, occurrences, limits, ply,
                     )
                 if (reduce_late and searched >= LMR_FULL_MOVES and not move.is_capture
                         and move != tt_move and move not in self.history
@@ -787,6 +838,8 @@ class Searcher:
             for move in board.legal_moves():
                 child = board.apply(move)
                 if move.is_capture:
+                    if self.nnue:
+                        self._accumulators.advance(ply, move)
                     score = -self._quiescence(
                         child, -beta, -alpha, ply + 1, deadline, qdepth + 1,
                         0, no_capture_limit, (),
@@ -803,7 +856,7 @@ class Searcher:
         ):
             return -WIN_SCORE + ply + 2
 
-        stand_pat = self._evaluate(board, no_capture_plies)
+        stand_pat = self._evaluate(board, no_capture_plies, ply)
 
         # ── Module‑1.1: threatened‑piece check ──
         # A capture threat is not a compulsory check. Keep the existing
@@ -831,6 +884,8 @@ class Searcher:
 
         for move in self._order_moves(board, tactical_moves, None, depth=1, ply=ply):
             child = board.apply(move)
+            if self.nnue:
+                self._accumulators.advance(ply, move)
             score = -self._quiescence(
                 child, -beta, -alpha, ply + 1, deadline,
                 qdepth + 1,
@@ -896,6 +951,24 @@ class Searcher:
     #  Module‑2: move ordering
     #  (ref: SIA, Winands 2015/2016; PVS paper, 2023)
     # ─────────────────────────────────────────────────────────────
+
+    def _root_fallback(self, board, moves, recent_moves):
+        """Best stable move when no iteration finishes. Immediate wins were checked."""
+        if len(moves) == 1:
+            return moves[0]
+        # Even for a capture the reply adjustment is now nonpositive.
+        # Inspect just the candidates that can still beat the current leader.
+        scores = [(self._ordering_base(board, m, None, 1, recent_moves)
+                   + self._root_opening_bonuses.get(m, 0), -i, m)
+                  for i, m in enumerate(moves)]
+        leader = None
+        for upper, order, m in sorted(scores, reverse=True):
+            if leader and (upper, order) <= leader[:2]:
+                break
+            score = upper + self._reply_score(m, board.apply(m))
+            if not leader or (score, order) > leader[:2]:
+                leader = (score, order, m)
+        return leader[2]
 
     def _order_moves(
         self,
@@ -1059,7 +1132,18 @@ class Searcher:
         self,
         board: BoardState,
         no_capture_plies: int,
+        ply: int | None = None,
     ) -> int:
+        if self.nnue:
+            if self._accumulators is not None and ply is not None:
+                return self._accumulators.score(board, no_capture_plies, ply)
+            from .nnue import evaluate_nnue
+            return evaluate_nnue(board, no_capture_plies=no_capture_plies, weights=self.eval_weights)
+        if self.neural:
+            if self._neural_eval is None:
+                from .neural import evaluate_neural
+                self._neural_eval = lru_cache(maxsize=8192)(evaluate_neural)
+            return self._neural_eval(board, no_capture_plies=no_capture_plies, weights=self.eval_weights)
         return self._static_eval(board, no_capture_plies=no_capture_plies, weights=self.eval_weights)
 
     # ─────────────────────────────────────────────────────────────

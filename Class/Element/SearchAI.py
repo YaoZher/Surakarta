@@ -55,13 +55,17 @@ class SearchAI:
         use_lmr: bool = False,
         dynamic_depth: bool = False,
         master: bool = False,
+        nnue: bool = False,
     ) -> None:
         """Apply settings from the UI and reset per-game search context."""
+        if nnue and eval_profile != "tuned_2026":
+            raise ValueError("NNUE requires tuned_2026")
         self.max_depth = max(1, min(12, int(depth)))
         self.endgame_bonus = endgame_bonus
         self.searcher.use_lmr = use_lmr
         self.searcher.dynamic_depth = dynamic_depth
         self.searcher.master = master
+        self.searcher.nnue = nnue
         self.searcher.use_book = master and eval_profile == "tuned_2026"
         self.searcher.use_endgames = master
         self.time_ms = max(50, min(20_000, int(time_ms)))

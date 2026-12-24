@@ -15,7 +15,7 @@ from Class.Settings import (
 
 _PRESET_NAMES = {"light": "轻量", "balanced": "均衡", "deep": "深入"}
 _PROFILES = {"baseline": "基准", "candidate_016": "候选", "solid": "稳健",
-             "paper_2022": "论文试验", "tuned_2026": "自动调参"}
+             "paper_2022": "论文试验", "tuned_2026": "自动调参", "nnue": "NNUE 三代"}
 
 
 class SettingsPanel:
@@ -57,8 +57,8 @@ class SettingsPanel:
         self.clock_rects = {0: box(422, 436, 108), 900_000: box(596, 436, 122)}
         self.clock_minus = box(546, 436, 42)
         self.clock_plus = box(726, 436, 42)
-        self.profile_rects = {key: box(246 + i * 106, 500, 98)
-                              for i, key in enumerate(PROFILE_OPTIONS)}
+        self.profile_rects = {key: box(206 + i * 95, 500, 87)
+                              for i, key in enumerate(_PROFILES)}
         self.controls = {
             "defaults": box(316, 19, 136),
             "dynamic_off": box(472, 19, 116), "dynamic_on": box(596, 19, 116),
@@ -165,12 +165,15 @@ class SettingsPanel:
             self.settings = replace(draft, total_time_ms=0)
         elif control == "clock_on":
             self.settings = replace(draft, total_time_ms=draft.total_time_ms or 900_000)
+        elif control == "nnue":
+            self.settings = replace(draft, eval_profile="tuned_2026", nnue=True)
         elif control in PROFILE_OPTIONS:
-            self.settings = replace(draft, eval_profile=control)
+            self.settings = replace(draft, eval_profile=control, nnue=False)
         if (draft.time_ms != self.settings.time_ms or draft.eval_profile != self.settings.eval_profile
                 or draft.total_time_ms != self.settings.total_time_ms
                 or draft.dynamic_depth != self.settings.dynamic_depth
                 or draft.master != self.settings.master
+                or draft.nnue != self.settings.nnue
                 or draft.use_lmr != self.settings.use_lmr):
             self._reset_probe()
         return None
@@ -233,9 +236,10 @@ class SettingsPanel:
         self._button(screen, "clock_minus", "−", size=18)
         self._button(screen, "clock_on", f"{(clock or 900_000) // 60_000}:00", clock > 0)
         self._button(screen, "clock_plus", "+", size=18)
-        self._row(screen, "评估方案", self.settings.eval_profile, 500, 198)
+        self._row(screen, "评估方案", self.settings.profile_label, 500, 160)
+        selected = "nnue" if self.settings.nnue else self.settings.eval_profile
         for profile, label in _PROFILES.items():
-            self._button(screen, profile, label, profile == self.settings.eval_profile, size=14)
+            self._button(screen, profile, label, profile == selected, size=14)
 
         pygame.draw.line(screen, Theme.SEPARATOR, (self.card.left + 32, self.card.top + 557),
                          (self.card.right - 32, self.card.top + 557))

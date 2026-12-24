@@ -80,6 +80,7 @@ class ChessBoard:
                 use_lmr=value.use_lmr,
                 dynamic_depth=value.dynamic_depth,
                 master=value.master,
+                nnue=value.nnue,
             )
 
     def drawBoard(self, screen:Surface):

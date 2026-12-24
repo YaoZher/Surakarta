@@ -54,6 +54,7 @@ class DepthProbe(threading.Thread):
         self._use_lmr = settings.use_lmr
         self._dynamic_depth = settings.dynamic_depth
         self._master = settings.master
+        self._nnue = settings.nnue
         self._cancelled = threading.Event()
         self._result: DepthResult | None = None
         self.error = False
@@ -79,6 +80,7 @@ class DepthProbe(threading.Thread):
                 searcher.dynamic_depth = self._dynamic_depth
                 # Measure live search throughput, even on a known opening.
                 searcher.master = self._master
+                searcher.nnue = self._nnue
                 depths.append(searcher.search(board, limits).depth)
                 backends.add(searcher.active_backend)
             if len(backends) != 1:

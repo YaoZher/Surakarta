@@ -55,6 +55,8 @@ struct Move {
 
 namespace position_detail {
 
+constexpr Bits first_file = 0x41041041ULL;
+
 // Bit 0 is A1, bit 35 is F6. Each pair of out-of-board arc points
 // in engine/rules.py becomes the boundary between two six-square lanes.
 constexpr int loops[2][24] = {
@@ -66,8 +68,10 @@ constexpr int loops[2][24] = {
 
 struct Ray {
     Bits before_arc = 0;
-    int length = 0;
-    std::uint8_t after_arc[23]{};
+    // Each post-arc lane is monotone in bit order, apart from the
+    // vacated origin which is omitted from every lane.
+    Bits lanes[4]{};
+    unsigned descending = 0;
 };
 
 struct Square {
@@ -96,13 +100,32 @@ inline const auto squares = [] {
                     int target = loop[(i + step * d + 24) % 24];
                     if (target == loop[i]) continue;  // Vacated in transit.
                     if (d <= straight) ray.before_arc |= Bits{1} << target;
-                    else ray.after_arc[ray.length++] = static_cast<std::uint8_t>(target);
+                    else {
+                        const int lane = (d - straight - 1) / 6;
+                        const Bits bit = Bits{1} << target;
+                        // On a decreasing lane all existing bits are higher.
+                        if (ray.lanes[lane] > bit) ray.descending |= 1u << lane;
+                        ray.lanes[lane] |= bit;
+                    }
                 }
             }
         }
     }
     return result;
 }();
+
+inline Bits highest_bit(Bits value) {
+#if defined(__GNUC__) || defined(__clang__)
+    return Bits{1} << (63 - __builtin_clzll(value));
+#elif defined(_MSC_VER) && defined(_M_X64)
+    unsigned long index;
+    _BitScanReverse64(&index, value);
+    return Bits{1} << index;
+#else
+    while (value & (value - 1)) value &= value - 1;
+    return value;
+#endif
+}
 
 // The first occupied square stops each ray. A mask deduplicates targets
 // reachable along several routes from this particular source.
@@ -112,15 +135,15 @@ inline Bits targets(int from, Bits occupied, Bits enemy) noexcept {
     for (int i = 0; i < square.count; ++i) {
         const auto& ray = square.rays[i];
         if (ray.before_arc & occupied) continue;
-        for (int j = 0; j < ray.length; ++j) {
-            Bits bit = Bits{1} << ray.after_arc[j];
-            if (occupied & bit) {
-                result |= bit & enemy;
+        for (int j = 0; j < 4; ++j) {
+            Bits blocked = occupied & ray.lanes[j];
+            if (blocked) {
+                result |= (ray.descending & (1u << j)) ? highest_bit(blocked) : blocked & -blocked;
                 break;
             }
         }
     }
-    return result;
+    return result & enemy;
 }
 
 }  // namespace position_detail
@@ -150,9 +173,34 @@ struct Position {
     }
 
     Bits capture_targets() const noexcept {
-        Bits targets = 0;
-        for (Bits bits = own(); bits; bits &= bits - 1)
-            targets |= position_detail::targets(first_square(bits), black | red, enemy());
+        // Only the closest occupied squares on either side of an arc
+        // can see each other. If a lane is empty, play may continue
+        // through another arc, so use the full rays in that case.
+        Bits targets = 0, fallback = 0;
+        const Bits occupied = black | red;
+        for (int ring = 1; ring <= 2; ++ring) {
+            const Bits c1 = occupied & (position_detail::first_file << ring);
+            const Bits c2 = occupied & (position_detail::first_file << (5 - ring));
+            const Bits r1 = occupied & (63ULL << (ring * 6));
+            const Bits r2 = occupied & (63ULL << ((5 - ring) * 6));
+            if (!(c1 && c2 && r1 && r2)) {
+                fallback = own();
+                break;
+            }
+            auto connect = [&](Bits a, Bits b) {
+                const Bits pair = a | b;
+                // A crossing can be the closest square on both lanes.
+                // Re-evaluate that source with its origin vacated.
+                if (a == b) fallback |= a & own();
+                if (pair & own()) targets |= pair & enemy();
+            };
+            connect(position_detail::highest_bit(c1), r2 & -r2);
+            connect(position_detail::highest_bit(r2), position_detail::highest_bit(c2));
+            connect(c2 & -c2, position_detail::highest_bit(r1));
+            connect(r1 & -r1, c1 & -c1);
+        }
+        for (Bits bits = fallback; bits; bits &= bits - 1)
+            targets |= position_detail::targets(first_square(bits), occupied, enemy());
         return targets;
     }
 
@@ -168,13 +216,16 @@ struct Position {
         return has_captures();
     }
 
-    std::vector<Move> moves() const { return generate(true); }
-    std::vector<Move> captures() const { return generate(false); }
-
-private:
-    std::vector<Move> generate(bool include_quiet) const {
-        const Bits occupied = black | red;
+    std::vector<Move> moves() const {
         std::vector<Move> result;
+        generate(true, result);
+        return result;
+    }
+
+    // Callers with a ply-local buffer can retain its storage across siblings.
+    void generate(bool include_quiet, std::vector<Move>& result) const {
+        const Bits occupied = black | red;
+        result.clear();
         if (include_quiet) result.reserve(40);
         // Python orders sources row-major, then quiet moves before captures
         // for that source, with destinations row-major within each group.
@@ -189,7 +240,6 @@ private:
             for (; hits; hits &= hits - 1)
                 result.push_back({from, first_square(hits), true});
         }
-        return result;
     }
 };
 

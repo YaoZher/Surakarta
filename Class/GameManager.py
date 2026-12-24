@@ -1,5 +1,6 @@
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 # 导入pygame库
@@ -139,12 +140,38 @@ class GameManage:
         panel.select_player(button)
         panel.drawButton(self.screen)
         self.user_panel.updateName(self.screen, {0: "人类", 1: "本地 AI", 4: "DeepSeek"}[button], is_black)
+        self._show_pregame_status()
+
+    def _show_pregame_status(self):
         if self._deepseek_sides:
             self.user_panel.updateState(self.screen, "开局后发送棋局并计费")
             self._show_api_cost()
         else:
             self.user_panel.updateState(self.screen, "等待开始")
             self.user_panel.updateAIDiagnostics(self.screen, None)
+
+    def _nnue_ready(self):
+        """Check the local model before recording a game or starting either clock."""
+        players = self.chess_board.ai_black, self.chess_board.ai_red
+        if not self.ai_settings.nnue or not any(
+                ai.is_start and ai.engine_color not in self._deepseek_sides for ai in players):
+            return True
+        try:
+            from engine.nnue import load_model
+            load_model()
+        except (ImportError, OSError, ValueError, TypeError, LookupError, RuntimeError, OverflowError):
+            # Leave saved preferences intact. Show the fallback before starting a
+            # game, especially if the other seat is a paid remote player.
+            self.ai_settings = replace(self.ai_settings, nnue=False)
+            self.chess_board.apply_ai_settings(self.ai_settings)
+            self.settings_panel.settings = self.menu.local_settings = self.ai_settings
+            self.menu.draw(self.screen)
+            self.user_panel.updateState(self.screen, "NNUE 模型不可用")
+            hint = ("已改用自动调参，开局后 DeepSeek 计费" if self._deepseek_sides
+                    else "已改用自动调参，请再次点击开始")
+            self.user_panel.ai_diagnostics.updateContent(self.screen, hint)
+            return False
+        return True
 
     def _local_board(self):
         adapter = self.chess_board.ai_black if Globals.is_black else self.chess_board.ai_red
@@ -394,6 +421,8 @@ class GameManage:
                     self.ai_settings = self.settings_panel.settings.normalized()
                     self.chess_board.apply_ai_settings(self.ai_settings)
                     self.menu.local_settings = self.ai_settings
+                    if self.user_panel.state.content == "NNUE 模型不可用":
+                        self._show_pregame_status()
                     try:
                         self.ai_settings.save()
                     except OSError:
@@ -468,6 +497,10 @@ class GameManage:
 
                     # “开始”按钮
                     if menu_button_index == 0:
+                        if not self._nnue_ready():
+                            continue
+                        if self.user_panel.state.content == "NNUE 模型不可用":
+                            self._show_pregame_status()
                         Globals.update_game_start(True)  # 置game_start为真
 
                         self.chess_board.drawChess(self.screen)  # 初始化棋盘棋子，绘制棋子

@@ -1,5 +1,6 @@
 """Exercise the default desktop with isolated settings and offline Pygame controls."""
 import json
+from dataclasses import replace
 import os
 from pathlib import Path
 import tempfile
@@ -69,10 +70,13 @@ class EnhancedDesktopTests(TestCase):
             self.assertEqual((ai.max_depth, ai.time_ms, ai.total_time_ms), (7, 5000, 900_000))
             self.assertTrue(ai.endgame_bonus)
             self.assertTrue(ai.searcher.dynamic_depth)
+            self.assertTrue(ai.searcher.nnue)
+            self.assertFalse(ai.searcher.neural)
             self.assertTrue(ai.searcher.master and ai.searcher.use_book and ai.searcher.use_endgames)
             self.assertFalse(ai.searcher.use_lmr)
             self.assertEqual(ai.searcher.eval_weights, get_eval_weights("tuned_2026"))
-        self.assertEqual(game.menu.profile_label.content, "tuned_2026")
+        self.assertEqual(game.menu.profile_label.content, "tuned_2026 + NNUE")
+        self.assertIn("NNUE 三代", game.menu.mode_label.content)
         self.assertIn("动态搜索", game.menu.mode_label.content)
         self.assertFalse(self.path.exists())
 
@@ -95,6 +99,7 @@ class EnhancedDesktopTests(TestCase):
         self.assertEqual(game.menu.profile_label.content, "paper_2022")
         self.click(game.menu.buttons[0].rect)
         self.assertFalse(game.recorder.settings["dynamic_depth"])
+        self.assertFalse(game.recorder.settings["nnue"])
         self.assertEqual(game.recorder.settings["eval_profile"], "paper_2022")
         self.click(game.menu.buttons[1].rect)
         self.assertEqual(game.chess_board.ai_red.max_depth, 4)
@@ -103,7 +108,51 @@ class EnhancedDesktopTests(TestCase):
             self.assertFalse(ai.searcher.dynamic_depth)
             self.assertEqual(ai.searcher.eval_weights, get_eval_weights("paper_2022"))
             self.assertFalse(ai.searcher.use_book)
+            self.assertFalse(ai.searcher.nnue)
         self.assertEqual(AISettings.load(), game.ai_settings)
+
+    def test_switch_between_nnue_and_tuned_preserves_other_options(self):
+        game = self.start()
+        panel = game.settings_panel
+        self.click(game.menu.buttons[4].rect)
+        for key in ("depth_4", "clock_off", "bonus_off", "time_minus", "dynamic_off"):
+            self.click(panel.controls[key])
+        before = panel.settings
+        panel.probe_result = DepthResult((6, 5))
+        self.click(panel.controls["tuned_2026"])
+        self.assertIsNone(panel.probe_result)
+        self.assertEqual(panel.settings, replace(before, nnue=False))
+        self.click(panel.apply_rect)
+        self.assertEqual(AISettings.load(), replace(before, nnue=False))
+        for ai in (game.chess_board.ai_black, game.chess_board.ai_red):
+            self.assertFalse(ai.searcher.nnue)
+            self.assertTrue(ai.searcher.use_book and ai.searcher.use_endgames)
+        self.click(game.menu.buttons[4].rect)
+        self.click(panel.controls["solid"])
+        self.click(panel.controls["nnue"])
+        self.click(panel.apply_rect)
+        self.assertEqual(AISettings.load(), before)
+        self.assertTrue(game.chess_board.ai_red.searcher.nnue)
+        previous = before.to_dict()
+        del previous["nnue"]
+        self.assertEqual(AISettings.from_dict(previous), before)
+        self.assertFalse(AISettings.from_dict(dict(previous, eval_profile="solid", nnue=True)).nnue)
+        self.assertFalse(AISettings.from_dict(dict(previous, nnue="true")).nnue)
+
+    def test_missing_weights_offer_local_fallback_before_starting(self):
+        game = self.start()
+        with patch("engine.nnue.load_model", side_effect=FileNotFoundError):
+            self.click(game.menu.buttons[0].rect)
+        self.assertFalse(Globals.game_start)
+        self.assertIsNone(game.recorder)
+        self.assertFalse(self.path.exists())
+        self.assertIn("NNUE", game.user_panel.state.content)
+        self.assertEqual(game.menu.profile_label.content, "tuned_2026")
+        self.assertEqual(game.ai_settings, AISettings(nnue=False))
+        self.click(game.menu.buttons[0].rect)
+        self.assertTrue(Globals.game_start)
+        self.assertFalse(game.recorder.settings["nnue"])
+        self.assertNotIn("请再次点击开始", game.user_panel.ai_diagnostics.content)
 
     def test_previous_bundled_file_upgrades_without_overwriting_it(self):
         old = json.dumps({"depth": 5, "time_ms": 5000, "total_time_ms": 900000,
@@ -183,6 +232,7 @@ class EnhancedDesktopTests(TestCase):
         self.assertEqual(probe.result.depth, 12)
         for call in search.call_args_list:
             self.assertTrue(call.args[0].dynamic_depth)
+            self.assertTrue(call.args[0].nnue)
             self.assertEqual(call.args[0].eval_weights, get_eval_weights("tuned_2026"))
 
     def test_completed_depth_and_target_do_not_stack_with_endgame_bonus(self):

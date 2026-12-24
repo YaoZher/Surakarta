@@ -25,11 +25,12 @@ def check_sources() -> dict:
         ("rules_sha256", "rules.py"),
         ("search_sha256", "search.py"),
         ("strategy_sha256", "paper_strategy.py"),
+        ("nnue_sha256", "data/nnue.json"),
     ):
         actual = hashlib.sha256((ROOT / "engine" / filename).read_bytes()).hexdigest()
         if actual != version[field]:
             raise AssertionError(f"VERSION.json checksum mismatch: engine/{filename}")
-    print("PASS: all three VERSION.json source checksums")
+    print("PASS: source and NNUE checksums in VERSION.json")
     return version
 
 
@@ -57,6 +58,10 @@ def check_engine(version: dict) -> None:
 
     searcher = Searcher(
         eval_weights=get_eval_weights(version["default_settings"]["eval_profile"]),
+        nnue=version["default_settings"]["nnue"],
+        master=version["default_settings"]["master"],
+        use_book=False,
+        use_endgames=False,
         paper_opening_ordering=version["paper_opening_ordering"],
     )
     for _ in range(2):

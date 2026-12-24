@@ -28,10 +28,41 @@ _KEYS = _Keys(*(key for side in (Color.BLACK, Color.RED)
                 for row in _PIECE_KEYS[side] for key in row), _SIDE_KEY)
 
 
+class _ResidualNet(c.Structure):
+    _fields_ = [("w", (_I * 16) * 12), ("b", _I * 16), ("v", _I * 16)]
+
+
+class _Nnue(c.Structure):
+    _fields_ = [("psq", (_I * 64) * 72), ("w", (_I * 64) * 16),
+                ("b", _I * 64), ("v", _I * 64)]
+
+
+def _nnue(weights):
+    from .nnue import BASE, load_model
+
+    if weights != BASE:
+        raise NativeError("NNUE requires tuned_2026")
+    model = load_model()
+    return _Nnue(tuple(map(tuple, model["psq"])), tuple(map(tuple, model["w"])),
+                 tuple(model["b"]), tuple(model["v"]))
+
+
+def _residual_net(weights):
+    from .neural import BASE, load_model
+
+    if weights != BASE:
+        raise NativeError("The residual model requires tuned_2026")
+    model = load_model()
+    w, b, v = model["w"], model["b"], model["v"]
+    return _ResidualNet(tuple(tuple(row) for row in w), tuple(b), tuple(v))
+
+
 class _Config(c.Structure):
     _fields_ = [
         ("coefficients", _I * 11), ("squares", _I * 36), ("quiet_limit", _I),
         ("max_qdepth", _I), ("capacity", _I), ("use_lmr", _I), ("scale", _D), ("keys", _Keys),
+        ("net", _ResidualNet),
+        ("nnue", _Nnue),
     ]
 
 
@@ -59,10 +90,19 @@ def _configure(ai, limits):
     squares = tuple(row[1 << col] for row in rows for col in range(6))
     if any(not isinstance(x, int) or abs(x) > 10000 for x in coeff + squares):
         raise NativeError("Custom weights require Python")
-    # Keep the ABI layout. The native source fingerprint rejects older builds.
     flags = int(bool(ai.use_lmr)) | (int(bool(getattr(ai, "master", False))) << 1)
-    return _Config(coeff, squares, limits.no_capture_limit, ai.max_quiescence_depth,
-                   ai.table_limit, flags, ai.reply_capture_penalty_scale, _KEYS)
+    neural = bool(getattr(ai, "neural", False))
+    nnue = bool(getattr(ai, "nnue", False))
+    if neural and nnue:
+        raise NativeError("Choose either neural or NNUE, not both")
+    flags |= (int(neural) << 2) | (int(nnue) << 3)
+    config = _Config(coeff, squares, limits.no_capture_limit, ai.max_quiescence_depth,
+                     ai.table_limit, flags, ai.reply_capture_penalty_scale, _KEYS)
+    if nnue:
+        config.nnue = _nnue(w)
+    elif neural:
+        config.net = _residual_net(w)
+    return config
 
 
 def source_id(folder: Path) -> bytes:
@@ -84,7 +124,7 @@ def _open(path):
             return func
 
         version = bind("version", _I, _I, _I)
-        if version(c.sizeof(_Config), c.sizeof(_Stats)) != 2:
+        if version(c.sizeof(_Config), c.sizeof(_Stats)) != 5:
             raise NativeError("Incompatible native engine ABI")
         if bind("source_id", c.c_char_p)() != source_id(path.parents[1] / "native"):
             raise NativeError("Native sources have changed. Rebuild with tools/build_native.py")
@@ -141,6 +181,8 @@ class Session:
         self.lib = library()
         self.capacity = ai.table_limit
         self.master = bool(getattr(ai, "master", False))
+        self.neural = bool(getattr(ai, "neural", False))
+        self.nnue = bool(getattr(ai, "nnue", False))
         cfg = _configure(ai, limits)
         prior = (_U * len(limits.full_history))(*limits.full_history)
         self.ptr = self.lib.sa_create(cfg, prior, len(prior))
@@ -215,7 +257,9 @@ def prepare(ai, limits, moves, max_depth):
         raise NativeError("Unsupported native search settings")
     session = ai._native
     if (session is None or session.capacity != ai.table_limit
-            or session.master != bool(getattr(ai, "master", False))):
+            or session.master != bool(getattr(ai, "master", False))
+            or session.nnue != bool(getattr(ai, "nnue", False))
+            or session.neural != bool(getattr(ai, "neural", False))):
         session = Session(ai, limits)
     session.begin(ai, limits, moves)
     return session

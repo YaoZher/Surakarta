@@ -40,6 +40,16 @@ class AISettings:
     use_lmr: bool = False
     dynamic_depth: bool = True
     master: bool = True
+    nnue: bool = True
+
+    def __post_init__(self):
+        # The model is a correction to tuned_2026, including for older settings
+        # files that selected another evaluation profile before NNUE existed.
+        object.__setattr__(self, "nnue", self.nnue is True and self.eval_profile == DEFAULT_PROFILE)
+
+    @property
+    def profile_label(self) -> str:
+        return self.eval_profile + (" + NNUE" if self.nnue else "")
 
     @property
     def preset(self) -> str | None:
@@ -80,6 +90,7 @@ class AISettings:
             "use_lmr": value.use_lmr,
             "dynamic_depth": value.dynamic_depth,
             "master": value.master,
+            "nnue": value.nnue,
         }
 
     @classmethod
@@ -104,6 +115,7 @@ class AISettings:
             use_lmr=use_lmr,
             dynamic_depth=payload.get("dynamic_depth", defaults.dynamic_depth) is True,
             master=payload.get("master", defaults.master and not use_lmr) is True,
+            nnue=payload.get("nnue", defaults.nnue) is True,
         ).normalized()
 
     @classmethod
