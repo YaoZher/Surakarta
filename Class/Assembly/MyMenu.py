@@ -67,6 +67,13 @@ class MyMenu:
             Theme.SEPARATOR, self.bgcolor, Theme.PRIMARY_SOFT, 1,
         )
         self.buttons.append(self.language_button)
+        self.local_settings = None
+        self.mode_label = TextBox(617, 643, left + 12, right - 12, "", Theme.FONT_BOLD, 15,
+                                  Theme.TEXT_PRIMARY, self.bgcolor)
+        self.profile_label = TextBox(643, 666, left + 12, right - 12, "", Theme.FONT_REGULAR, 15,
+                                     Theme.PRIMARY, self.bgcolor)
+        self.depth_label = TextBox(666, 690, left + 12, right - 12, "", Theme.FONT_REGULAR, 14,
+                                   Theme.TEXT_SECONDARY, self.bgcolor)
 
     def draw(self, screen: Surface):
         '''
@@ -78,6 +85,17 @@ class MyMenu:
         pygame.draw.rect(screen, self.bgcolor, self.rect)
         pygame.draw.line(screen, Theme.SEPARATOR, self.rect.topleft, self.rect.bottomleft)
         self.title.draw(screen)
+        # Local settings and restart are both disabled during a network session.
+        if self.local_settings and (self.buttons[4].is_abled or self.buttons[1].is_abled):
+            cfg = self.local_settings
+            self.mode_label.content = "本地 AI · 动态搜索" if cfg.dynamic_depth else "本地 AI · 常规搜索"
+            if cfg.master:
+                self.mode_label.content = "增强版 · 动态搜索" if cfg.dynamic_depth else "增强版 · 常规搜索"
+            self.profile_label.content = cfg.eval_profile
+            self.depth_label.content = I18n.translate("基础 {n} 层 · {time} s").format(
+                n=cfg.depth, time=f"{cfg.time_ms / 1000:g}")
+            for label in (self.mode_label, self.profile_label, self.depth_label):
+                label.draw(screen)
 
         # 绘制按钮
         for button in self.buttons:

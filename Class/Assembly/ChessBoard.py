@@ -78,6 +78,8 @@ class ChessBoard:
                 eval_profile=value.eval_profile,
                 endgame_bonus=value.endgame_bonus,
                 use_lmr=value.use_lmr,
+                dynamic_depth=value.dynamic_depth,
+                master=value.master,
             )
 
     def drawBoard(self, screen:Surface):

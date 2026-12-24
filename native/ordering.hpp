@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdlib>
 #include <limits>
 #include <vector>
 
@@ -17,6 +18,19 @@ struct Ordering {
     std::vector<Move> recent;
     double scale = 1.0;
     long long killer_hits = 0;
+    bool master = false;
+    // Side-specific bounded history. Keep signed evidence private so the
+    // cross-language history exposed to Python remains nonnegative.
+    std::array<std::array<int, 1296>, 2> feedback{};
+
+    int merit(const Position& p, Move move) const {
+        return feedback[p.side - 1][move.id() / 2];
+    }
+
+    void learn(const Position& p, int slot, int bonus) {
+        int& value = feedback[p.side - 1][slot];
+        value += bonus - value * std::abs(bonus) / 4096;
+    }
 
     void cutoff(Move move, int ply, int depth) {
         auto& value = history[move.id()];
@@ -63,6 +77,7 @@ private:
         // Python's (3 - abs(2.5 - coordinate)) * 18 on each axis.
         static constexpr int center[6] = {9, 27, 45, 45, 27, 9};
         long long score = history[move.id()];
+        if (master) score = std::min(score, 1500LL);
         if (ply == 0 && !quiescence) score += opening[move.id()];
         if (move == hint) score += 1'000'000;
         if (is_killer(move, ply)) {
@@ -110,6 +125,7 @@ public:
             heap.reserve(moves.size());
             for (Move move : moves) {
                 auto score = ordering.base_score(move, hint, ply, quiescence);
+                if (ordering.master && !move.capture) score += ordering.merit(p, move);
                 // Captures can win immediately. For a quiet move the base
                 // score is an upper bound whenever penalties are nonnegative.
                 const bool pending = !move.capture && scale >= 0;

@@ -327,6 +327,8 @@ class NetworkSession:
             self._panel_session()
 
     def _lock_controls(self):
+        self.game.user_panel.winrate_online = True
+        self.game.user_panel.draw_winrate(self.game.screen)
         if not self._board_initialized and self._local_controls is None:
             buttons = (self.game.menu.buttons + self.game.user_panel.control_up.buttons +
                        self.game.user_panel.control_down.buttons)
@@ -489,6 +491,7 @@ class NetworkSession:
         page_size = game.chess_manual.index_now % game.chess_manual.max_rows or game.chess_manual.max_rows
         for textbox in game.chess_manual.textboxes[-page_size:]:
             textbox.draw(game.screen)
+        game.user_panel.winrate_online = self.active
         game.user_panel.draw(game.screen)
         game.menu.draw(game.screen)
         if self.client and self.client.room:

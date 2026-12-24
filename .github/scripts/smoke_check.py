@@ -34,10 +34,12 @@ def check_sources() -> dict:
 
 
 def check_engine(version: dict) -> None:
+    from Class.Settings import AISettings
     from engine.board import BoardState, Color
     from engine.eval_config import get_eval_weights
     from engine.search import Searcher, SearchLimits
 
+    assert AISettings().to_dict() == version["default_settings"], "Desktop defaults differ from VERSION.json"
     board = BoardState.initial()
     original_rows = board.to_rows()
     moves = board.legal_moves()

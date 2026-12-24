@@ -53,11 +53,17 @@ class SearchAI:
         eval_profile: str,
         endgame_bonus: bool = True,
         use_lmr: bool = False,
+        dynamic_depth: bool = False,
+        master: bool = False,
     ) -> None:
         """Apply settings from the UI and reset per-game search context."""
         self.max_depth = max(1, min(12, int(depth)))
         self.endgame_bonus = endgame_bonus
         self.searcher.use_lmr = use_lmr
+        self.searcher.dynamic_depth = dynamic_depth
+        self.searcher.master = master
+        self.searcher.use_book = master and eval_profile == "tuned_2026"
+        self.searcher.use_endgames = master
         self.time_ms = max(50, min(20_000, int(time_ms)))
         self.total_time_ms = max(0, min(MAX_TOTAL_CLOCK_MS, int(total_time_ms)))
         self.eval_profile = eval_profile
@@ -159,6 +165,8 @@ class SearchAI:
             self.used_fallback = True
         else:
             self.last_result = result
+            if self.searcher.dynamic_depth and self.searcher.stats.dynamic_target:
+                self.last_target_depth = self.searcher.stats.dynamic_target
 
         if self.clock is not None and self.clock.is_expired(self.engine_color):
             self.time_forfeit = True
@@ -178,10 +186,11 @@ class SearchAI:
         end_chess = chess_board.chess_locs[end[0] + 2][end[1] + 2]
         return start_chess, end_chess
 
-    def diagnostics(self) -> dict[str, int | float | bool | None]:
+    def diagnostics(self) -> dict[str, int | float | bool | str | None]:
         result = self.last_result
         remaining_ms = self.clock.remaining_ms(self.engine_color) if self.clock is not None else None
         return {
+            "source": self.searcher.stats.source if result and not self.used_fallback else "search",
             "depth": result.depth if result else 0,
             "target_depth": self.last_target_depth,
             "elapsed_ms": result.elapsed_ms if result else 0.0,

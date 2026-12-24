@@ -33,16 +33,25 @@ class ControlPanel:
         self.spacing = 12
         self.bgcolor = Theme.SURFACE
 
-        self.text_title = TextBox(up + 14, up + 48, left + 18, right - 18, info, Theme.FONT_BOLD, 22, Theme.TEXT_PRIMARY, self.bgcolor)
-        self.text_name = TextBox(up + 52, up + 82, left + 18, right - 18, '玩家：' + name, Theme.FONT_REGULAR, 17, Theme.TEXT_SECONDARY, self.bgcolor)
-        self.timer = Timer(TextBox(up + 90, up + 126, left + 18, right - 18, '用时  00:00', Theme.FONT_BOLD, 20, Theme.TEXT_PRIMARY, self.bgcolor))
+        self.text_title = TextBox(up + 9, up + 43, left + 18, right - 18, info, Theme.FONT_BOLD, 22, Theme.TEXT_PRIMARY, self.bgcolor)
+        self.text_name = TextBox(up + 44, up + 75, left + 18, right - 18, '玩家：' + name, Theme.FONT_REGULAR, 17, Theme.TEXT_SECONDARY, self.bgcolor)
+        self.timer = Timer(TextBox(up + 78, up + 114, left + 18, right - 18, '用时  00:00', Theme.FONT_BOLD, 20, Theme.TEXT_PRIMARY, self.bgcolor))
         half = self.width // 2
         self.buttons = [
-            Button(TextBox(up + 148, up + 192, left + 18, left + half - 6, '人类', Theme.FONT_REGULAR, 17, Theme.PRIMARY, Theme.SURFACE_ALT), Theme.SEPARATOR, self.bgcolor, Theme.PRIMARY_SOFT, 1),
-            Button(TextBox(up + 148, up + 192, left + half + 6, right - 18, 'AI', Theme.FONT_REGULAR, 17, Theme.PRIMARY, Theme.SURFACE_ALT), Theme.SEPARATOR, self.bgcolor, Theme.PRIMARY_SOFT, 1),
-            Button(TextBox(up + 212, up + 256, left + 18, left + half - 6, '暂停', Theme.FONT_REGULAR, 17, Theme.TEXT_PRIMARY, Theme.SURFACE_ALT), Theme.SEPARATOR, self.bgcolor, Theme.PRIMARY_SOFT, 0),
-            Button(TextBox(up + 212, up + 256, left + half + 6, right - 18, '继续', Theme.FONT_REGULAR, 17, Theme.TEXT_PRIMARY, Theme.SURFACE_ALT), Theme.SEPARATOR, self.bgcolor, Theme.PRIMARY_SOFT, 0)
+            Button(TextBox(up + 127, up + 169, left + 18, left + 82, '人类', Theme.FONT_REGULAR, 16, Theme.PRIMARY, Theme.SURFACE_ALT), Theme.SEPARATOR, self.bgcolor, Theme.PRIMARY_SOFT, 1),
+            Button(TextBox(up + 127, up + 169, left + 90, left + 170, '本地 AI', Theme.FONT_REGULAR, 16, Theme.PRIMARY, Theme.SURFACE_ALT), Theme.SEPARATOR, self.bgcolor, Theme.PRIMARY_SOFT, 1),
+            Button(TextBox(up + 183, up + 225, left + 18, left + half - 6, '暂停', Theme.FONT_REGULAR, 17, Theme.TEXT_PRIMARY, Theme.SURFACE_ALT), Theme.SEPARATOR, self.bgcolor, Theme.PRIMARY_SOFT, 0),
+            Button(TextBox(up + 183, up + 225, left + half + 6, right - 18, '继续', Theme.FONT_REGULAR, 17, Theme.TEXT_PRIMARY, Theme.SURFACE_ALT), Theme.SEPARATOR, self.bgcolor, Theme.PRIMARY_SOFT, 0),
+            Button(TextBox(up + 127, up + 169, left + 178, right - 18, 'DeepSeek', Theme.FONT_REGULAR, 16, Theme.PRIMARY, Theme.SURFACE_ALT), Theme.SEPARATOR, self.bgcolor, Theme.PRIMARY_SOFT, 1),
         ]
+        self.select_player(0)
+
+    def select_player(self, selected):
+        for index in (0, 1, 4):
+            button = self.buttons[index]
+            button.button_bgcolor = Theme.PRIMARY if index == selected else Theme.SURFACE_ALT
+            button.button_textcolor = Theme.SURFACE if index == selected else Theme.PRIMARY
+            button.active_color = Theme.PRIMARY_HOVER if index == selected else Theme.PRIMARY_SOFT
 
     def drawButton(self, screen:Surface):
         '''
@@ -118,6 +127,7 @@ class ControlPanel:
 
         self.buttons[0].is_abled = False  # “人类”按钮不可用
         self.buttons[1].is_abled = False  # “人机”按钮不可用
+        self.buttons[4].is_abled = False
         self.buttons[2].is_abled = True  # “暂停”按钮可用
         self.buttons[3].is_abled = True  # “继续”按钮可用
 

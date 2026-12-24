@@ -52,7 +52,14 @@ def _msvc_environment() -> dict[str, str]:
 
 def _compile(source: Path, work: Path) -> None:
     fingerprint = "SA_SOURCE_ID=" + source_id(source.parent).decode("ascii")
-    if sys.platform == "win32":
+    mingw = os.environ.get("SURAKARTA_MINGW_CXX")
+    if sys.platform == "win32" and mingw:
+        compiler = Path(mingw).resolve(strict=True)
+        env = os.environ.copy()
+        env["PATH"] = str(compiler.parent) + os.pathsep + env.get("PATH", "")
+        command = [compiler, "-std=c++17", "-O3", "-DNDEBUG", "-D" + fingerprint,
+                   "-static", "-shared", source, "-o", LIBRARY]
+    elif sys.platform == "win32":
         env = _msvc_environment()
         compiler = Path(env["VCTOOLSINSTALLDIR"]) / "bin/Hostx64/x64/cl.exe"
         command = [compiler, "/nologo", "/std:c++17", "/utf-8", "/EHsc", "/O2",

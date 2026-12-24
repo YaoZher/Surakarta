@@ -59,8 +59,10 @@ def _configure(ai, limits):
     squares = tuple(row[1 << col] for row in rows for col in range(6))
     if any(not isinstance(x, int) or abs(x) > 10000 for x in coeff + squares):
         raise NativeError("Custom weights require Python")
+    # Keep the ABI layout. The native source fingerprint rejects older builds.
+    flags = int(bool(ai.use_lmr)) | (int(bool(getattr(ai, "master", False))) << 1)
     return _Config(coeff, squares, limits.no_capture_limit, ai.max_quiescence_depth,
-                   ai.table_limit, ai.use_lmr, ai.reply_capture_penalty_scale, _KEYS)
+                   ai.table_limit, flags, ai.reply_capture_penalty_scale, _KEYS)
 
 
 def source_id(folder: Path) -> bytes:
@@ -138,6 +140,7 @@ class Session:
     def __init__(self, ai, limits):
         self.lib = library()
         self.capacity = ai.table_limit
+        self.master = bool(getattr(ai, "master", False))
         cfg = _configure(ai, limits)
         prior = (_U * len(limits.full_history))(*limits.full_history)
         self.ptr = self.lib.sa_create(cfg, prior, len(prior))
@@ -211,7 +214,8 @@ def prepare(ai, limits, moves, max_depth):
             or not 0 <= ai.reply_capture_penalty_scale <= 2):
         raise NativeError("Unsupported native search settings")
     session = ai._native
-    if session is None or session.capacity != ai.table_limit:
+    if (session is None or session.capacity != ai.table_limit
+            or session.master != bool(getattr(ai, "master", False))):
         session = Session(ai, limits)
     session.begin(ai, limits, moves)
     return session

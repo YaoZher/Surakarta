@@ -83,6 +83,8 @@ class GameRecorder:
                   f"先手（黑方）：{value('black_team')}|后手（红方）：{value('red_team')}",
                   f"状态：{payload['status']}|结果：{result}",
                   f"对局ID：{payload['game_id']}|已记录走法：{len(payload['moves'])}", ""]
+        if "black_player" in meta and "red_player" in meta:
+            header.insert(3, f"黑方棋手：{meta['black_player']}|红方棋手：{meta['red_player']}")
         return "\n".join([*header, *payload["records"], ""])
 
     def export(self):

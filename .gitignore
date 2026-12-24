@@ -23,8 +23,7 @@ htmlcov/
 
 # Local game records and generated output
 /棋谱/
-/output/*
-!/output/ui_settings.json
+/output/
 *.log
 *.pending
 

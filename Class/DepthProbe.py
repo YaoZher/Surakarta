@@ -39,8 +39,8 @@ class DepthResult:
 
     @property
     def depth(self) -> int:
-        """Use the lower completed depth. Zero means no reliable recommendation."""
-        return min(self.depths)
+        """Only the base depth is editable. Extra dynamic plies can exceed the slider."""
+        return min(DEPTH_OPTIONS[-1], *self.depths)
 
 
 class DepthProbe(threading.Thread):
@@ -52,6 +52,8 @@ class DepthProbe(threading.Thread):
         self._total_ms = settings.total_time_ms
         self._profile = settings.eval_profile
         self._use_lmr = settings.use_lmr
+        self._dynamic_depth = settings.dynamic_depth
+        self._master = settings.master
         self._cancelled = threading.Event()
         self._result: DepthResult | None = None
         self.error = False
@@ -74,6 +76,9 @@ class DepthProbe(threading.Thread):
                 # transposition table, search statistics or game clock.
                 searcher = local_searcher(self._profile, use_lmr=self._use_lmr,
                                           cancelled=self._cancelled.is_set)
+                searcher.dynamic_depth = self._dynamic_depth
+                # Measure live search throughput, even on a known opening.
+                searcher.master = self._master
                 depths.append(searcher.search(board, limits).depth)
                 backends.add(searcher.active_backend)
             if len(backends) != 1:

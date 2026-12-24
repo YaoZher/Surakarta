@@ -130,6 +130,13 @@ class SearchStats:
     threat_extensions: int = 0
     lmr_skips: int = 0
     lmr_researches: int = 0
+    # Only the optional outer iterative-deepening controller writes these.
+    dynamic_target: int = 0
+    extension_reason: str = ""
+    dynamic_stop: str = ""
+    base_move: Move | None = None
+    # Database answers are legal root decisions, not completed iterations.
+    source: str = "search"
 
     @property
     def lmr_reductions(self) -> int:
@@ -166,6 +173,24 @@ TTKey = tuple[int, int, Color, int, int, tuple[int, ...]]
 
 class SearchTimeout(Exception):
     pass
+
+
+def _extension_decision(*, change: bool, swing: int, tactical: bool, first: bool,
+                        elapsed: float, previous: float, remaining: float) -> str:
+    """Decide on *one* more full iteration. Times are seconds, including re-search.
+
+    Avoid spending the last fraction of the clock on an unlikely-to-finish
+    iteration. The existing deadline, not this forecast, still stops search.
+    """
+    if not (change or swing >= 180 or tactical):
+        return "stable"
+    growth = min(7.0, max(2.0, elapsed / max(previous, .0001)))
+    predicted = max(.001, elapsed) * (.5 * growth + 2)
+    reason = "move" if change else "score" if swing >= 180 else "tactical"
+    fraction = (.88 if first else .74) if reason != "tactical" else (.52 if first else .30)
+    if predicted > (remaining - .004) * fraction:
+        return "budget"
+    return reason
 
 
 def _configured_defensive_extension_limit() -> int:
@@ -218,6 +243,10 @@ class Searcher:
     cancelled: Callable[[], bool] | None = None
     use_lmr: bool = False
     backend: str = "python"
+    dynamic_depth: bool = False
+    master: bool = False
+    use_book: bool = False
+    use_endgames: bool = False
     active_backend: str = field(default="python", init=False)
     _busy: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False, compare=False)
     _native: Session | None = field(default=None, init=False, repr=False, compare=False)
@@ -260,6 +289,7 @@ class Searcher:
             self.defensive_extension_limit,
             self.reply_capture_penalty_scale,
             self.use_lmr,
+            self.master,
             self.backend,
             self.opening_book is not None,
         )
@@ -296,8 +326,27 @@ class Searcher:
             if board.apply(move).winner() == board.side_to_move:
                 self.stats.nodes = index
                 self.stats.completed_depth = 1
+                self.stats.source = "immediate"
                 elapsed = (time.perf_counter() - start_time) * 1000.0
                 return SearchResult(move, WIN_SCORE - 1, 1, self.stats.nodes, elapsed, False)
+
+        # Probe only at a nonterminal root. Do not leak a book estimate or
+        # a history-dependent WDL result into the regular transposition table.
+        if self.use_book or self.use_endgames:
+            pieces = board.black_bits.bit_count() + board.red_bits.bit_count()
+            lookup = None
+            if self.use_endgames and pieces <= 4:
+                from .endgame_db import lookup
+                source = "endgame"
+            elif self.use_book and pieces > 4 and len(limits.full_history) < 32:
+                from .master_book import lookup
+                source = "book"
+            if lookup is not None and not (self.cancelled and self.cancelled()):
+                hit = lookup(board, limits)
+                if hit is not None and hit[0] in legal_moves:
+                    self.stats.source = source
+                    elapsed = (time.perf_counter() - start_time) * 1000.0
+                    return SearchResult(hit[0], hit[1], 0, 0, elapsed, False)
 
         self._root_opening_bonuses = (opening_order_bonuses(
             board, legal_moves, own_move_count=limits.move_count,
@@ -315,7 +364,16 @@ class Searcher:
         completed_depth = 0
         timed_out = False
 
-        max_depth = limits.target_depth(board)
+        base_depth = limits.target_depth(board)
+        # Endgame bonuses already provide at least two more plies. Never stack
+        # the two extensions. Respect the native interface's supported range.
+        dynamic = self.dynamic_depth and base_depth == limits.max_depth and 2 <= base_depth < 24
+        max_depth = min(24, base_depth + 2) if dynamic else base_depth
+        if dynamic:
+            self.stats.dynamic_target = base_depth
+            tactical = (any(m.is_capture for m in legal_moves)
+                        or bool(board.legal_captures(opponent(board.side_to_move))))
+            previous_cost = 0.0
         if self.backend != "python":
             try:
                 self._native = prepare(self, limits, legal_moves, max_depth)
@@ -326,6 +384,8 @@ class Searcher:
                     raise
         for depth in range(1, max_depth + 1):
             try:
+                if dynamic:
+                    iteration_start = time.perf_counter()
                 if completed_depth > 0:
                     self.stats.aspiration_windows += 1
                     # ── Module‑4: adaptive aspiration window ──
@@ -339,12 +399,41 @@ class Searcher:
                 else:
                     score, move = self._root_search(board, depth, deadline, limits, -INF, INF)
                 if move is not None:
+                    if dynamic:
+                        changed = best_move != move
+                        swing = abs(score - best_score)
                     best_score = score
                     best_move = move
                     completed_depth = depth
                     self.stats.completed_depth = depth
+                if dynamic:
+                    now = time.perf_counter()
+                    cost = now - iteration_start
+                    if depth >= base_depth:
+                        if depth == base_depth:
+                            self.stats.base_move = best_move
+                        if depth == max_depth:
+                            self.stats.dynamic_stop = "cap"
+                            break
+                        if move is None or len(legal_moves) == 1 or (
+                                not (self.use_lmr or self.master) and 1 <= WIN_SCORE - best_score <= depth):
+                            self.stats.dynamic_stop = "forced"
+                            break
+                        action = _extension_decision(
+                            change=changed, swing=swing, tactical=tactical,
+                            first=depth == base_depth, elapsed=cost,
+                            previous=previous_cost, remaining=deadline - now)
+                        if action in ("stable", "budget"):
+                            self.stats.dynamic_stop = action
+                            break
+                        self.stats.dynamic_target = depth + 1
+                        if depth == base_depth:
+                            self.stats.extension_reason = action
+                    previous_cost = cost
             except SearchTimeout:
                 timed_out = True
+                if dynamic:
+                    self.stats.dynamic_stop = "timeout"
                 break
 
         if self._native is not None:
@@ -690,6 +779,24 @@ class Searcher:
             )
             if terminal is not None:
                 return terminal
+
+        if 0 < no_capture_limit == no_capture_plies + 1 and qdepth <= self.max_quiescence_depth:
+            # Passing is impossible. Every quiet move ends the game now;
+            # a lockout wins before the draw rule. Captures reset the clock.
+            # Resolve this one forced ply even at the normal quiescence cap.
+            for move in board.legal_moves():
+                child = board.apply(move)
+                if move.is_capture:
+                    score = -self._quiescence(
+                        child, -beta, -alpha, ply + 1, deadline, qdepth + 1,
+                        0, no_capture_limit, (),
+                    )
+                else:
+                    score = WIN_SCORE - ply - 1 if child.winner() == board.side_to_move else 0
+                if score >= beta:
+                    return beta
+                alpha = max(alpha, score)
+            return alpha
 
         if board.count(board.side_to_move) == 1 and self._last_piece_trapped(
             board, no_capture_plies, no_capture_limit, history,

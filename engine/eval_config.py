@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
+from .fitted import FITTED
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,6 +170,7 @@ EVAL_PROFILES: dict[str, EvalWeights] = {
     "candidate_018": CANDIDATE_018_EVAL_WEIGHTS,
     "solid": SOLID_EVAL_WEIGHTS,
     "paper_2022": PAPER_2022_EVAL_WEIGHTS,
+    "tuned_2026": EvalWeights(**FITTED),
     # Match-only trial. Keep every other feature identical to the desktop profile.
     "paper_safe_80": replace(PAPER_2022_EVAL_WEIGHTS, safe_target=80),
 }

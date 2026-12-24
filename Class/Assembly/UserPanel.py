@@ -1,7 +1,7 @@
 import pygame
 from pygame import Color, Surface, Rect
 
-from Class import Theme
+from Class import Theme, I18n
 from Class.Element.ControlPanel import ControlPanel
 from Class.Element.TextBox import TextBox
 
@@ -27,10 +27,16 @@ class UserPanel:
         self.rect = Rect(left, up, self.width, self.height)  # 所在矩形区域
 
         control_width = self.width  # 控制面板宽度（300）
-        control_height = self.height // 2 - 50  # 控制面板高度（300）
+        control_height = self.height // 2 - 104
         state_top = up + control_height + 10
         state_middle = state_top + 36
-        state_bottom = down - control_height - 10
+        state_bottom = state_top + 70
+        self.winrate_rect = Rect(left + 6, state_bottom + 5, self.width - 12, 109)
+        self.winrate_toggle = Rect(right - 94, state_bottom + 12, 76, 26)
+        self.winrate_enabled = True
+        self.winrate_online = False
+        self.winrate = None
+        self._fonts = {}
 
         self.control_up = ControlPanel( up + 10, up + control_height + 10, left, right, "黑方", "人类")  # 上控制面板
         self.stateinfo = TextBox(state_top + 8, state_middle, left + 14, left + 86, '状态', Theme.FONT_BOLD, 16, Theme.TEXT_SECONDARY, Theme.SURFACE, False)
@@ -53,6 +59,64 @@ class UserPanel:
         self.stateinfo.draw(screen)
         self.state.draw(screen)
         self.ai_diagnostics.draw(screen)
+        self.draw_winrate(screen)
+
+    @staticmethod
+    def percentages(values):
+        """Round by largest remainders so the three displayed shares add to 100."""
+        raw = [v * 100 for v in values]
+        shares = [int(v) for v in raw]
+        order = sorted(range(3), key=lambda i: raw[i] - shares[i], reverse=True)
+        for i in order[:100 - sum(shares)]:
+            shares[i] += 1
+        return shares
+
+    def draw_winrate(self, screen):
+        card = self.winrate_rect
+        if self.winrate_online:
+            pygame.draw.rect(screen, Theme.APP_BG, card)
+            return
+        pygame.draw.rect(screen, Theme.SURFACE, card, border_radius=Theme.CORNER_RADIUS)
+        pygame.draw.rect(screen, Theme.SEPARATOR, card, 1, border_radius=Theme.CORNER_RADIUS)
+
+        def box(x, y, w, h):
+            return I18n.mirror_rect(Rect(card.left + x, card.top + y, w, h), card)
+
+        def label(text, rect, size, color=Theme.TEXT_PRIMARY, bold=False):
+            face = Theme.FONT_BOLD if bold else Theme.FONT_REGULAR
+            surface = I18n.render_text(text, face, size, color, max_width=rect.width,
+                                       max_height=rect.height, cache=self._fonts)
+            screen.blit(surface, surface.get_rect(center=rect.center))
+
+        self.winrate_toggle = box(200, 7, 76, 26)
+        pygame.draw.rect(screen, Theme.PRIMARY_SOFT, self.winrate_toggle, border_radius=7)
+        label("隐藏 F3" if self.winrate_enabled else "显示 F3", self.winrate_toggle, 13, Theme.PRIMARY)
+        source = self.winrate[0] if self.winrate_enabled and self.winrate else None
+        title = {"estimate": "胜率 · 估计", "endgame": "胜率 · 残局库",
+                 "terminal": "胜率 · 已终局", "forced": "胜率 · 一步胜"}.get(source, "实时胜率")
+        label(title, box(10, 7, 112, 26), 16, bold=True)
+        if not self.winrate_enabled or source is None or source == "unavailable":
+            note = "开局后显示胜率" if self.winrate_enabled else "胜率已隐藏"
+            label("估计暂不可用" if source == "unavailable" else note,
+                  box(12, 43, 264, 46), 15, Theme.TEXT_SECONDARY)
+            return
+
+        values = self.winrate[1]
+        colors = (Theme.BLACK_PIECE, (172, 181, 197), Theme.RED_PIECE)
+        numbers = self.percentages(values)
+        # Draw cumulative endpoints to avoid pixel gaps, even for very small shares.
+        previous = 0
+        for i, (text, ink) in enumerate(zip(("黑胜", "和棋", "红胜"), colors)):
+            end = round(sum(values[:i + 1]) * 260)
+            if end > previous:
+                pygame.draw.rect(screen, ink, box(14 + previous, 41, end - previous, 12))
+            previous = end
+            x = 9 + i * 91
+            label(text, box(x, 59, 88, 17), 13, Theme.TEXT_SECONDARY)
+            percent = f"{numbers[i]}%"
+            if 0 < values[i] < 1:
+                percent = {0: "<1%", 100: ">99%"}.get(numbers[i], percent)
+            label(percent, box(x, 78, 88, 23), 19, Theme.TEXT_SECONDARY if i == 1 else ink, True)
 
 
     def runTimer(self, screen: Surface, is_up: bool):
@@ -131,13 +195,10 @@ class UserPanel:
             pos：鼠标点击时的位置
         '''
 
-        # 遍历按钮列表，返回被点击按钮索引（下控制面板索引+4）
-        for i in range(len(self.control_up.buttons)):
-            if self.control_up.buttons[i].is_abled and self.control_up.buttons[i].is_inside(pos):
-                return i
-        for i in range(len(self.control_down.buttons)):
-            if self.control_down.buttons[i].is_abled and self.control_down.buttons[i].is_inside(pos):
-                return i + 4
+        for is_black, panel in ((True, self.control_up), (False, self.control_down)):
+            for index, button in enumerate(panel.buttons):
+                if button.is_abled and button.is_inside(pos):
+                    return is_black, index
 
     def updateName(self, screen:Surface, new_name:str, is_up:bool):
         '''
@@ -183,6 +244,10 @@ class UserPanel:
         if ai is None:
             return "人工智能：等待中"
         data = ai.diagnostics()
+        if data.get("source") in ("book", "endgame") and not data.get("time_forfeit"):
+            from Class import I18n
+            source = "开局库" if data["source"] == "book" else "残局库"
+            return f"AI · {I18n.translate(source)} · {data['elapsed_ms']:.1f} ms"
         fields = [f"AI 深度{data['depth']}/{data['target_depth']}", f"{data['elapsed_ms']:.0f}ms"]
         remaining = data.get("remaining_ms")
         if remaining is not None:

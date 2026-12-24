@@ -50,6 +50,6 @@ class StartupTests(unittest.TestCase):
         self.addCleanup(pygame.quit)
         I18n.set_language("ar")
         with patch.object(main.GameManage, "run", autospec=True) as run:
-            main.main()
+            main.main([])
             self.addCleanup(run.call_args.args[0].network.shutdown)
             self.assertEqual(pygame.display.get_caption()[0], "سوراكارتا")

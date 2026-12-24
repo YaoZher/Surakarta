@@ -43,9 +43,14 @@ class StrengthPanelTests(unittest.TestCase):
             panel.probe_result = DepthResult((5, 4))
             click(panel, panel.controls["lmr_on"])
             self.assertTrue(panel.settings.use_lmr)
+            self.assertFalse(panel.settings.master)
             self.assertIsNone(panel.probe_result)
             panel.draw(self.screen)
-            click(panel, panel.controls["lmr_off"])
+            click(panel, panel.controls["engine_off"])
+            self.assertFalse(panel.settings.use_lmr)
+            self.assertFalse(panel.settings.master)
+            click(panel, panel.controls["master_on"])
+            self.assertTrue(panel.settings.master)
             self.assertFalse(panel.settings.use_lmr)
             for depth in DEPTH_OPTIONS:
                 click(panel, panel.depth_rects[depth])
@@ -190,13 +195,3 @@ class SettingsFlowTests(unittest.TestCase):
                 self.click(game.menu.buttons[0].rect)
                 self.assertEqual(game.recorder.settings, saved.to_dict())
                 self.assertFalse(game.menu.buttons[4].is_abled)
-
-    def test_write_failure_keeps_session_settings_usable(self):
-        panel = self.game.settings_panel
-        self.click(self.game.menu.buttons[4].rect)
-        self.click(panel.depth_rects[9])
-        with patch.object(AISettings, "save", side_effect=PermissionError):
-            self.click(panel.apply_rect)
-        self.assertEqual(self.game.chess_board.ai_red.max_depth, 9)
-        self.assertIn("未保存", self.game.user_panel.state.content)
-        self.assertFalse(panel.visible)

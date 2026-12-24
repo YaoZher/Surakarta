@@ -104,8 +104,7 @@ class LocalAITurnTests(unittest.TestCase):
             ai.max_depth = 1
             ai.time_ms = 50
         self.click(self.game.user_panel.control_up.buttons[1])
-        if red_ai:
-            self.click(self.game.user_panel.control_down.buttons[1])
+        self.click(self.game.user_panel.control_down.buttons[1 if red_ai else 0])
         self.click(self.game.menu.buttons[0])
 
     def wait_for_move(self):

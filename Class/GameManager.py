@@ -25,10 +25,21 @@ chess = None
 RECORDS_DIR = Path(__file__).resolve().parents[1] / "棋谱"
 MATCH_INFO_PATH = Path(__file__).resolve().parents[1] / "比赛信息.json"
 
+DEEPSEEK_ERRORS = {
+    "budget": "DeepSeek 预算不足",
+    "auth": "请检查 DeepSeek 密钥或余额",
+    "rate_limit": "请求过多，请稍后继续",
+    "network": "网络异常，请稍后继续",
+    "invalid_move": "走法无效，点继续重试",
+    "invalid_response": "响应异常，点继续重试",
+    "config": "请检查 DeepSeek 配置",
+    "cancelled": "请求取消，点继续重试",
+}
+
 #游戏管理总类
 class GameManage:
     #初始化
-    def __init__(self):
+    def __init__(self, *, deepseek_player=None):
         '''
             初始化游戏
         '''
@@ -36,6 +47,9 @@ class GameManage:
             self._cancel_ai_turn()
             self.network.shutdown()
         self._ai_task = None
+        # A restart clears both paid seats but must not replenish the session budget.
+        self._deepseek_player = deepseek_player or getattr(self, "_deepseek_player", None)
+        self._deepseek_sides = set()
         pygame.init()  # 初始化pygame
         pygame.freetype.init()  # 初始化自由字体模块
 
@@ -47,16 +61,20 @@ class GameManage:
         self.screen_color = Theme.APP_BG
         self.screen.fill(self.screen_color)  # 填充画布颜色
         self.chess_board = ChessBoard(0, self.height, 0, self.height)  # 棋盘（位于界面左侧的边长为700的正方形区域内）
-        self.ai_settings = AISettings.load()
+        # A restart must also keep applied settings if saving them failed.
+        self.ai_settings = getattr(self, "ai_settings", None) or AISettings.load()
         self.chess_board.apply_ai_settings(self.ai_settings)
         self.chess_board.draw(self.screen)
         self.chess_manual = ChessManual(0, self.height, self.chess_board.right, self.chess_board.right + 200, Theme.SURFACE)
         self.chess_manual.draw(self.screen)
         # # self.chess_manual.gameStart(self.screen)
         # # self.chess_manual.addRecord(self.screen,"123")
+        show_winrate = getattr(getattr(self, "user_panel", None), "winrate_enabled", True)
         self.user_panel = UserPanel(0, self.height, self.chess_manual.right, self.chess_manual.right + 300)
+        self.user_panel.winrate_enabled = show_winrate
         self.user_panel.draw(self.screen)
         self.menu = MyMenu(self.height, self.user_panel.right, self.width)
+        self.menu.local_settings = self.ai_settings
         self.settings_panel = SettingsPanel(self.ai_settings)
         self.menu.draw(self.screen)
         pygame.display.flip()
@@ -67,6 +85,11 @@ class GameManage:
         self._hashes = []
         self._no_capture_plies = 0
         self.network = NetworkSession(self)
+        if deepseek_player is not None:
+            self._select_player(True, 1)
+            self._select_player(False, 4)
+        else:
+            self._select_player(False, 1)
         #
         # Globals.update_game_start(False)
 
@@ -77,7 +100,51 @@ class GameManage:
         self.user_panel.startTimer(self.screen, side)
 
     def updateAIDiagnostics(self):
-        self.user_panel.updateAIDiagnostics(self.screen, self.chess_board.last_ai)
+        ai = self.chess_board.last_ai
+        if ai is not None and ai.engine_color in self._deepseek_sides:
+            self._show_api_cost(ai.last_result.elapsed_ms if ai.last_result else None)
+        else:
+            self.user_panel.updateAIDiagnostics(self.screen, ai)
+
+    def _show_api_cost(self, elapsed_ms=None):
+        player = self._deepseek_player
+        model = "Pro" if player.model == "deepseek-v4-pro" else "Flash"
+        label = f"DeepSeek {model}" if elapsed_ms is None else f"DeepSeek · {elapsed_ms / 1000:.1f}s"
+        self.user_panel.ai_diagnostics.updateContent(
+            self.screen, f"{label} · ~{player.spent_cny:.4f} / {player.budget_cny:g} CNY"
+        )
+
+    def _select_player(self, is_black, button):
+        if Globals.game_start or self.network.active:
+            return
+        side = Side.BLACK if is_black else Side.RED
+        if button == 4:
+            if self._deepseek_player is None:
+                from engine.deepseek import DeepSeekError, DeepSeekPlayer
+                try:
+                    self._deepseek_player = DeepSeekPlayer.from_env()
+                except DeepSeekError as error:
+                    self.user_panel.updateState(self.screen, "请检查 DeepSeek 配置")
+                    hint = "DEEPSEEK_API_KEY" if error.code == "auth" else "SURAKARTA_DEEPSEEK_*"
+                    self.user_panel.ai_diagnostics.updateContent(self.screen, hint)
+                    return
+            self._deepseek_sides.add(side)
+        else:
+            self._deepseek_sides.discard(side)
+        if button == 0:
+            self.chess_board.stopAI(is_black)
+        else:
+            self.chess_board.startAI(is_black)
+        panel = self.user_panel.control_up if is_black else self.user_panel.control_down
+        panel.select_player(button)
+        panel.drawButton(self.screen)
+        self.user_panel.updateName(self.screen, {0: "人类", 1: "本地 AI", 4: "DeepSeek"}[button], is_black)
+        if self._deepseek_sides:
+            self.user_panel.updateState(self.screen, "开局后发送棋局并计费")
+            self._show_api_cost()
+        else:
+            self.user_panel.updateState(self.screen, "等待开始")
+            self.user_panel.updateAIDiagnostics(self.screen, None)
 
     def _local_board(self):
         adapter = self.chess_board.ai_black if Globals.is_black else self.chess_board.ai_red
@@ -94,7 +161,31 @@ class GameManage:
         self._hashes.append(hash_board(board))
         for ai in (self.chess_board.ai_black, self.chess_board.ai_red):
             ai.sync_game_history(board, self._hashes, self._no_capture_plies)
+        self._update_winrate()
         return board
+
+    def _update_winrate(self):
+        panel = self.user_panel
+        if self.network.active or not panel.winrate_enabled or not self._positions:
+            return
+        try:
+            from Class.WinEstimate import estimate
+            value = estimate(self._positions[-1], history=tuple(self._hashes[:-1]),
+                             quiet=self._no_capture_plies, limit=self.chess_board.ai_black.no_capture_limit)
+            panel.winrate = value.source, (value.black, value.draw, value.red)
+        except (ImportError, OSError, ValueError, ArithmeticError, KeyError, TypeError):
+            panel.winrate = ("unavailable", ())
+        panel.draw_winrate(self.screen)
+
+    def _toggle_winrate(self):
+        panel = self.user_panel
+        if self.network.active:
+            return
+        panel.winrate_enabled = not panel.winrate_enabled
+        if panel.winrate_enabled and self._positions and not self._record_finished:
+            self._update_winrate()
+        else:
+            panel.draw_winrate(self.screen)
 
     def _finish_move(self):
         self.user_panel.stopTimer(Globals.is_black)
@@ -109,6 +200,12 @@ class GameManage:
         self._track_position()
         try:
             metadata = load_match_info(MATCH_INFO_PATH)
+            if self._deepseek_sides:
+                for ai, color in ((self.chess_board.ai_black, "black"), (self.chess_board.ai_red, "red")):
+                    player = "本地 AI" if ai.is_start else "人类"
+                    if ai.engine_color in self._deepseek_sides:
+                        player = self._deepseek_player.model
+                    metadata[color + "_player"] = player
             rows = self.chess_board.ai_black.to_engine_board(self.chess_board).to_rows()
             self.recorder = GameRecorder(RECORDS_DIR, settings=self.ai_settings.to_dict(), metadata=metadata, initial_rows=rows)
             self._record_finished = False
@@ -181,7 +278,11 @@ class GameManage:
             limits = ai.begin_turn(board)
             if limits is not None:
                 now = ai.clock.now if ai.clock else time.perf_counter
-                self._ai_task = AISearchTask(ai.searcher, board, limits, Globals.step, now)
+                remote = self._deepseek_player if ai.engine_color in self._deepseek_sides else None
+                if remote is not None:
+                    self.user_panel.updateState(self.screen, "DeepSeek 正在思考…")
+                    self._show_api_cost()
+                self._ai_task = AISearchTask(ai.searcher, board, limits, Globals.step, now, deepseek=remote)
                 self._ai_task.start()
                 return False
         else:
@@ -192,6 +293,19 @@ class GameManage:
                 self._cancel_ai_turn()
             self._ai_task = None
             if task.cancelled.is_set():
+                return False
+            # The local adapter falls back to the first legal move on failure.
+            # A failed paid turn must instead leave the board untouched until an explicit retry.
+            if task.deepseek is not None and (isinstance(task.result, Exception)
+                                               or task.result.move not in task.board.legal_moves()):
+                ai.stop_clock(task.finished_at)
+                self.user_panel.stopTimer(Globals.is_black)
+                Globals.update_game_stop(True)
+                code = (getattr(task.result, "code", "invalid_response")
+                        if isinstance(task.result, Exception) else "invalid_move")
+                message = DEEPSEEK_ERRORS.get(code, "响应异常，点继续重试")
+                self.user_panel.updateState(self.screen, message)
+                self._show_api_cost()
                 return False
             start, end = ai.finish_turn(task.board, task.result, self.chess_board,
                                         finished_at=task.finished_at)
@@ -223,6 +337,8 @@ class GameManage:
         except OSError:
             warning = '语言设置未保存，下次启动需重选'
         pygame.display.set_caption('سوراكارتا' if I18n.is_rtl() else 'Surakarta AI')
+        if not self.network.active and self.user_panel.ai_diagnostics.content.startswith("AI · "):
+            self.updateAIDiagnostics()
         self.network.redraw()
         self.settings_panel.draw(self.screen)
         self.network.panel.draw(self.screen)
@@ -260,6 +376,13 @@ class GameManage:
             if self.network.handle_event(event):
                 continue
 
+            if not self.settings_panel.visible and (
+                    (event.type == KEYDOWN and event.key == pygame.K_F3)
+                    or (event.type == MOUSEBUTTONDOWN and getattr(event, "button", 1) == 1
+                        and self.user_panel.winrate_toggle.collidepoint(event.pos))):
+                self._toggle_winrate()
+                continue
+
             if self.settings_panel.visible:
                 old_hover = self.settings_panel.hovered
                 action = self.settings_panel.handle_event(event)
@@ -270,6 +393,7 @@ class GameManage:
                         continue
                     self.ai_settings = self.settings_panel.settings.normalized()
                     self.chess_board.apply_ai_settings(self.ai_settings)
+                    self.menu.local_settings = self.ai_settings
                     try:
                         self.ai_settings.save()
                     except OSError:
@@ -280,7 +404,7 @@ class GameManage:
                     self._draw_scene()
                 continue
             # 如果鼠标点击
-            if event.type == MOUSEBUTTONDOWN:
+            if event.type == MOUSEBUTTONDOWN and getattr(event, "button", 1) == 1:
                 # 游戏开始并且游戏未暂停并且鼠标在棋盘范围内点击
                 if Globals.game_start and not Globals.game_stop and self.chess_board.rect.collidepoint(event.pos):
                     # 人类行棋
@@ -323,42 +447,21 @@ class GameManage:
 
                 # 鼠标在用户面板内点击
                 elif self.user_panel.rect.collidepoint(event.pos):
-                    control_button_index = self.user_panel.mouseClick(event.pos)  # 控制面板按钮索引
-
-                    # “人类”（上）按钮
-                    if control_button_index == 0:
-                        self.user_panel.updateName(self.screen, '人类', 1)  # 更新黑方姓名
-                        self.chess_board.stopAI(1)  # 停用黑方人机
-                    # ”人机“（上）按钮
-                    elif control_button_index == 1:
-                        self.user_panel.updateName(self.screen, '人机', 1)  # 更新黑方姓名
-                        self.chess_board.startAI(1)  # 启用黑方人机
-                    # “暂停”（上）按钮
-                    elif control_button_index == 2:
+                    clicked = self.user_panel.mouseClick(event.pos)
+                    if clicked is None:
+                        continue
+                    is_black, button = clicked
+                    if button in (0, 1, 4):
+                        self._select_player(is_black, button)
+                    elif button == 2:
                         self._cancel_ai_turn()
-                        self.user_panel.stopTimer(1)  # 暂停黑方计时器
-                        Globals.update_game_stop(True)  # 置game_stop为真
-                    # ”继续“（上）按钮
-                    elif control_button_index == 3:
-                        self.user_panel.startTimer(self.screen, 1)  # 启用黑方计时器
-                        Globals.update_game_stop(False)  # 置game_stop为假
-                    # “人类”（下）按钮
-                    elif control_button_index == 4:
-                        self.user_panel.updateName(self.screen, '人类', 0)  # 更新红方姓名
-                        self.chess_board.stopAI(0)  # 停用红方人机
-                    # ”人机“（下）按钮
-                    elif control_button_index == 5:
-                        self.user_panel.updateName(self.screen, '人机', 0)  # 更新红方姓名
-                        self.chess_board.startAI(0)  # 启用红方人机
-                    # “暂停”（下）按钮
-                    elif control_button_index == 6:
-                        self._cancel_ai_turn()
-                        self.user_panel.stopTimer(0)  # 暂停红方计时器
-                        Globals.update_game_stop(True)  # 置game_stop为真
-                    # ”继续“（下）按钮
-                    elif control_button_index == 7:
-                        self.user_panel.startTimer(self.screen, 0)  # 启用红方计时器
-                        Globals.update_game_stop(False)  # 置game_stop为假
+                        self.user_panel.stopTimer(is_black)
+                        Globals.update_game_stop(True)
+                        if self._ai_task is not None and self._ai_task.deepseek is not None:
+                            self.user_panel.updateState(self.screen, "已暂停，请求可能计费")
+                    elif button == 3:
+                        self.user_panel.startTimer(self.screen, is_black)
+                        Globals.update_game_stop(False)
                 # 鼠标在菜单内点击
                 elif self.menu.rect.collidepoint(event.pos):
                     menu_button_index = self.menu.mouseClick(event.pos)  # 菜单按钮索引
@@ -415,6 +518,12 @@ class GameManage:
         if result is not None:
             self.chess_manual.addResult(self.screen, result)
             self.user_panel.updateState(self.screen, result.removeprefix("# "))
+            # Clock forfeits can finish an otherwise nonterminal position.
+            for title, values in (("黑方获胜", (1, 0, 0)), ("和棋", (0, 1, 0)), ("红方获胜", (0, 0, 1))):
+                if result.removeprefix("# ").startswith(title):
+                    self.user_panel.winrate = ("terminal", values)
+                    self.user_panel.draw_winrate(self.screen)
+                    break
         # Codex-assisted: freeze both visible timers on every game end.
         self.user_panel.stopTimer(1)
         self.user_panel.stopTimer(0)

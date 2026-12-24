@@ -10,7 +10,7 @@ class StrengthSettingsTests(unittest.TestCase):
         custom = AISettings(depth=8, time_ms=2000, total_time_ms=0,
                             eval_profile="solid", endgame_bonus=False)
         self.assertIsNone(custom.preset)
-        self.assertEqual(AISettings().preset, "balanced")
+        self.assertEqual(AISettings(depth=5).preset, "balanced")
         for name, pair in STRENGTH_PRESETS.items():
             applied = custom.with_preset(name)
             self.assertEqual((applied.depth, applied.time_ms), pair)
@@ -36,7 +36,7 @@ class StrengthSettingsTests(unittest.TestCase):
             self.assertFalse(AISettings.from_dict(payload).use_lmr)
         board = ChessBoard(0, 700, 0, 700)
         for enabled in (True, False):
-            settings = AISettings(use_lmr=enabled).with_preset("deep")
+            settings = AISettings(master=False, use_lmr=enabled).with_preset("deep")
             saved = AISettings.from_dict(settings.to_dict())
             self.assertEqual(saved.use_lmr, enabled)
             board.apply_ai_settings(saved)

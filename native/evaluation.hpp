@@ -62,9 +62,12 @@ struct Evaluation {
 
 struct Config {
     Evaluation eval;
-    int quiet_limit, max_qdepth, capacity, use_lmr;
+    int quiet_limit, max_qdepth, capacity, search_flags;
     double scale;
     Bits keys[73];
+
+    bool use_lmr() const noexcept { return search_flags & 1; }
+    bool master() const noexcept { return search_flags & 2; }
 
     Bits hash(const Position& p) const {
         Bits result = p.side == 1 ? 0 : keys[72];

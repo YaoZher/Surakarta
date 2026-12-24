@@ -14,7 +14,8 @@ from Class.Settings import (
 
 
 _PRESET_NAMES = {"light": "轻量", "balanced": "均衡", "deep": "深入"}
-_PROFILES = {"baseline": "基准", "candidate_016": "候选", "solid": "稳健", "paper_2022": "论文试验"}
+_PROFILES = {"baseline": "基准", "candidate_016": "候选", "solid": "稳健",
+             "paper_2022": "论文试验", "tuned_2026": "自动调参"}
 
 
 class SettingsPanel:
@@ -56,10 +57,13 @@ class SettingsPanel:
         self.clock_rects = {0: box(422, 436, 108), 900_000: box(596, 436, 122)}
         self.clock_minus = box(546, 436, 42)
         self.clock_plus = box(726, 436, 42)
-        self.profile_rects = {key: box(312 + i * 116, 500, 108)
+        self.profile_rects = {key: box(246 + i * 106, 500, 98)
                               for i, key in enumerate(PROFILE_OPTIONS)}
         self.controls = {
-            "lmr_off": box(296, 581, 76), "lmr_on": box(380, 581, 76),
+            "defaults": box(316, 19, 136),
+            "dynamic_off": box(472, 19, 116), "dynamic_on": box(596, 19, 116),
+            "engine_off": box(242, 581, 60), "lmr_on": box(310, 581, 84),
+            "master_on": box(402, 581, 64),
             "probe": box(628, 172, 126), "adopt": box(494, 172, 122),
             "close": self.close_rect, "cancel": self.cancel_rect, "apply": self.apply_rect,
             "depth_minus": self.depth_minus, "depth_plus": self.depth_plus,
@@ -138,6 +142,8 @@ class SettingsPanel:
                     self.probe_error = True
         elif control == "adopt":
             self.settings = replace(draft, depth=self.probe_result.depth)
+        elif control == "defaults":
+            self.settings = AISettings()
         elif control in STRENGTH_PRESETS:
             self.settings = draft.with_preset(control)
         elif control in {"depth_minus", "depth_plus"}:
@@ -148,8 +154,10 @@ class SettingsPanel:
             self.settings = replace(draft, time_ms=self._step(draft.time_ms, TIME_OPTIONS_MS, control))
         elif control in {"bonus_off", "bonus_on"}:
             self.settings = replace(draft, endgame_bonus=control == "bonus_on")
-        elif control in {"lmr_off", "lmr_on"}:
-            self.settings = replace(draft, use_lmr=control == "lmr_on")
+        elif control in {"engine_off", "lmr_on", "master_on"}:
+            self.settings = replace(draft, master=control == "master_on", use_lmr=control == "lmr_on")
+        elif control in {"dynamic_off", "dynamic_on"}:
+            self.settings = replace(draft, dynamic_depth=control == "dynamic_on")
         elif control in {"clock_minus", "clock_plus"}:
             value = self._step(draft.total_time_ms, CLOCK_OPTIONS_MS, control)
             self.settings = replace(draft, total_time_ms=value)
@@ -161,6 +169,8 @@ class SettingsPanel:
             self.settings = replace(draft, eval_profile=control)
         if (draft.time_ms != self.settings.time_ms or draft.eval_profile != self.settings.eval_profile
                 or draft.total_time_ms != self.settings.total_time_ms
+                or draft.dynamic_depth != self.settings.dynamic_depth
+                or draft.master != self.settings.master
                 or draft.use_lmr != self.settings.use_lmr):
             self._reset_probe()
         return None
@@ -183,9 +193,11 @@ class SettingsPanel:
         screen.blit(scrim, (0, 0))
         pygame.draw.rect(screen, Theme.SURFACE, self.card, border_radius=16)
         self._label(screen, "AI 推演设置", 18, 25, bold=True, width=260)
-        name = _PRESET_NAMES.get(self.settings.preset, "自定义")
-        self._label(screen, name, 24, 16, Theme.PRIMARY, bold=True, width=180, x=312)
-        self._label(screen, "设置对本地双方 AI 生效，开局后锁定", 54, 14, Theme.TEXT_SECONDARY)
+        self._button(screen, "defaults", "恢复默认")
+        self._label(screen, "设置对本地双方 AI 生效，开局后锁定", 58, 14,
+                    Theme.TEXT_SECONDARY, width=420)
+        self._button(screen, "dynamic_off", "常规搜索", not self.settings.dynamic_depth)
+        self._button(screen, "dynamic_on", "动态搜索", self.settings.dynamic_depth)
         self._button(screen, "close", "×", size=20)
         for key, (depth, ms) in STRENGTH_PRESETS.items():
             rect = self.preset_rects[key]
@@ -198,7 +210,10 @@ class SettingsPanel:
             self._center(screen, name.move(0, 24), info, 13, Theme.TEXT_SECONDARY)
 
         self._draw_probe(screen)
-        self._row(screen, "基础深度", "每层代表一方走一步", 244, 205)
+        hint = "每层代表一方走一步"
+        if self.settings.dynamic_depth:
+            hint = "动态最多加 2 层，与残局取较大值" if self.settings.depth >= 2 else "基础深度从 2 层起可动态加深"
+        self._row(screen, "基础深度", hint, 244, 212)
         self._button(screen, "depth_minus", "−", size=18)
         self._button(screen, "depth_plus", "+", size=18)
         for n in DEPTH_OPTIONS:
@@ -218,15 +233,20 @@ class SettingsPanel:
         self._button(screen, "clock_minus", "−", size=18)
         self._button(screen, "clock_on", f"{(clock or 900_000) // 60_000}:00", clock > 0)
         self._button(screen, "clock_plus", "+", size=18)
-        self._row(screen, "评估方案", "预设保留当前评估方案", 500, 265)
+        self._row(screen, "评估方案", self.settings.eval_profile, 500, 198)
         for profile, label in _PROFILES.items():
             self._button(screen, profile, label, profile == self.settings.eval_profile, size=14)
 
         pygame.draw.line(screen, Theme.SEPARATOR, (self.card.left + 32, self.card.top + 557),
                          (self.card.right - 32, self.card.top + 557))
-        self._row(screen, "选择性搜索（试验）", "部分走法少算一层，可能改变落子", 579, 250)
-        self._button(screen, "lmr_off", "关闭", not self.settings.use_lmr)
-        self._button(screen, "lmr_on", "开启", self.settings.use_lmr)
+        hint = ("开局库、残局库、剪枝和排序" if self.settings.eval_profile == "tuned_2026"
+                else "残局库、剪枝和排序")
+        if self.settings.use_lmr:
+            hint = "部分走法少算一层，可能改变落子"
+        self._row(screen, "引擎增强", hint, 579, 200)
+        self._button(screen, "engine_off", "关闭", not self.settings.master and not self.settings.use_lmr)
+        self._button(screen, "lmr_on", "LMR 试验", self.settings.use_lmr, size=14)
+        self._button(screen, "master_on", "增强", self.settings.master)
         self._button(screen, "cancel", "取消")
         self._button(screen, "apply", "应用", primary=True)
 

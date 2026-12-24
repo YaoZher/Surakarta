@@ -20,3 +20,4 @@
 *.ttf binary
 *.ttc binary
 *.otf binary
+*.bin binary

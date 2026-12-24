@@ -14,8 +14,9 @@ def export(destination: Path) -> Path:
             archive.write(path, path.relative_to(root).as_posix())
         for relative in ("networking/__init__.py", "networking/server.py",
                          "server/__init__.py", "server/__main__.py", "server/requirements.txt",
-                         "server/Dockerfile", "server/README.md", "VERSION.json", "NETWORK_CONTRACT.md"):
+                         "server/Dockerfile", "server/README.md", "VERSION.json"):
             archive.write(root / relative, relative)
+        archive.write(root / "server/NETWORK_CONTRACT.md", "NETWORK_CONTRACT.md")
         archive.write(root / "server/requirements.txt", "requirements.txt")
         archive.writestr("README.md", "# Surakarta 独立房间服务器\n\n"
                          "Python 3.10+。在本目录运行：\n\n"
