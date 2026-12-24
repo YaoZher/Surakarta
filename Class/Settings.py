@@ -32,8 +32,8 @@ STRENGTH_PRESETS = {
 class AISettings:
     """User-facing AI controls shared by the Pygame UI and SearchAI."""
 
-    depth: int = 7
-    time_ms: int = 5_000
+    depth: int = 12
+    time_ms: int = 10_000
     total_time_ms: int = 900_000
     eval_profile: str = DEFAULT_PROFILE
     endgame_bonus: bool = True

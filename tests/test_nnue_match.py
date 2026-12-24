@@ -38,6 +38,34 @@ def example():
 
 
 class NNUEGameChecks(unittest.TestCase):
+    def test_policy_only_duel_requires_distinct_builds_and_immutable_policy(self):
+        doc = example()
+        cfg = doc["config"]
+        cfg.update(nnue_duel=True, fixed_per_move=True)
+        for idx, role in enumerate(("current", "opponent")):
+            info = cfg["engines"][role]
+            info.update(model="nnue.json", nnue=True, neural=False, model_sha256="1"*64,
+                        native_library_sha256=str(3+idx)*64, native_source_sha256=str(5+idx)*64)
+            info["data"].pop("value_net.json", None)
+            info["data"]["nnue.json"] = info["model_sha256"]
+        now = cfg["engines"]["current"]
+        now.update(policy=True, policy_sha256="7"*64)
+        for g in doc["games"]:
+            for m in g["moves"]:
+                m["model_sha256"] = "1"*64
+                if m["player"] == "current":
+                    m["policy_sha256"] = now["policy_sha256"]
+        self.assertEqual(mm.verify(doc), doc["summary"])
+        for field in ("native_library_sha256", "native_source_sha256", "policy_sha256"):
+            broken = deepcopy(doc)
+            sides = broken["config"]["engines"]
+            sides["current"][field] = sides["opponent"].get(field)
+            with self.assertRaises(ValueError):
+                mm.verify(broken)
+        doc["games"][0]["moves"][0]["policy_sha256"] = "a"*64
+        with self.assertRaises(ValueError):
+            mm.verify(doc)
+
     def test_duel_requires_two_distinct_nnues_and_full_clock(self):
         doc = example()
         opts = doc["config"]

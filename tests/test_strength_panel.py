@@ -28,7 +28,7 @@ class StrengthPanelTests(unittest.TestCase):
         self.addCleanup(pygame.quit)
         self.screen = pygame.display.set_mode((1400, 700))
         self.addCleanup(I18n.set_language, I18n.language())
-        self.original = AISettings(eval_profile="solid", total_time_ms=60000)
+        self.original = AISettings(time_ms=5_000, eval_profile="solid", total_time_ms=60000)
         self.panel = SettingsPanel(self.original)
         self.panel.open(self.original)
 

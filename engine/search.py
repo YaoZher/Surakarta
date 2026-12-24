@@ -142,6 +142,9 @@ class SearchStats:
     cutoffs: int = 0
     qnodes: int = 0
     completed_depth: int = 0
+    # A verified alternative from an interrupted iteration is not a full ply.
+    replaced_move: Move | None = None
+    root_gain: int = 0
     tt_stores: int = 0
     tt_replacements: int = 0
     tt_rejected: int = 0
@@ -476,6 +479,17 @@ class Searcher:
                     previous_cost = cost
             except SearchTimeout:
                 timed_out = True
+                # At short clocks an entire layer seldom finishes. Accept only
+                # an in-window improvement over the same layer's first move
+                # when that first move equals our last completed PV.
+                if (self.master and self.nnue and self._native is not None
+                        and 0 < effective_ms <= 1200 and completed_depth >= 5
+                        and depth == completed_depth + 1 and abs(best_score) < WIN_SCORE // 2
+                        and (self.cancelled is None or not self.cancelled())):
+                    change = self._native.improvement(best_move, 100)
+                    if change is not None:
+                        self.stats.replaced_move = best_move
+                        best_move, best_score, self.stats.root_gain = change
                 if dynamic:
                     self.stats.dynamic_stop = "timeout"
                 break

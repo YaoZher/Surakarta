@@ -1,12 +1,12 @@
 {
-  "application_version": "2026-12-24-nnue3",
+  "application_version": "2026-12-24-nnue4plus",
   "network_protocol": 1,
   "network_rules": "surakarta-room-v1",
-  "version": "2026-12-24-nnue3",
-  "status": "nnue3",
+  "version": "2026-12-24-nnue4plus",
+  "status": "nnue4plus",
   "default_settings": {
-    "depth": 7,
-    "time_ms": 5000,
+    "depth": 12,
+    "time_ms": 10000,
     "total_time_ms": 900000,
     "eval_profile": "tuned_2026",
     "endgame_bonus": true,
@@ -19,8 +19,9 @@
   "paper_position_blend": 50,
   "competition_mode": "manual_screen_share",
   "rules_sha256": "e571426969e8c922a434d7f286b1eab7c634a3a11910a08383aa1b3487eb4bd1",
-  "search_sha256": "116c58e11b9e33e3e1e09d49a78eaf76ff8749bd491540884da857514a3e3f16",
+  "search_sha256": "c58cd9cc59440f9b0ecdc60066db6a822152b0587f7e2e382150aa296b64eb61",
   "strategy_sha256": "b30b5489574b566725fceff9f1781495776f649c01637807a53d8ce7e069a770",
   "referee_timing_rule": "not_confirmed",
-  "nnue_sha256": "30ba30b328c5e4d05ea67c94053b0417a7ea2cb7c99041f1b434da531c404457"
+  "nnue_sha256": "7579f28d9fad479acccf38b2a18d8327081af1b157a4ab205c5c5247a3852a51",
+  "policy_sha256": "8db488218b72eb6ce1fd17b08b046f9dbf87d4ec0ff6aae22f58876259389aff"
 }

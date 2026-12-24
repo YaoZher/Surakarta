@@ -67,7 +67,7 @@ class EnhancedDesktopTests(TestCase):
         self.assertTrue(game.chess_board.ai_red.is_start)
         self.assertFalse(game._deepseek_sides)
         for ai in (game.chess_board.ai_black, game.chess_board.ai_red):
-            self.assertEqual((ai.max_depth, ai.time_ms, ai.total_time_ms), (7, 5000, 900_000))
+            self.assertEqual((ai.max_depth, ai.time_ms, ai.total_time_ms), (12, 10_000, 900_000))
             self.assertTrue(ai.endgame_bonus)
             self.assertTrue(ai.searcher.dynamic_depth)
             self.assertTrue(ai.searcher.nnue)
@@ -76,7 +76,7 @@ class EnhancedDesktopTests(TestCase):
             self.assertFalse(ai.searcher.use_lmr)
             self.assertEqual(ai.searcher.eval_weights, get_eval_weights("tuned_2026"))
         self.assertEqual(game.menu.profile_label.content, "tuned_2026 + NNUE")
-        self.assertIn("NNUE 三代", game.menu.mode_label.content)
+        self.assertIn("NNUE 四代强化版", game.menu.mode_label.content)
         self.assertIn("动态搜索", game.menu.mode_label.content)
         self.assertFalse(self.path.exists())
 

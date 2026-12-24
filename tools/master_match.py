@@ -30,6 +30,14 @@ DUEL_ROLES = {"current": "nnue", "opponent": "nnue"}
 BOOKS = ("endgame4.bin", "openings.json")
 
 
+def policy_header(folder):
+    return folder.parent / "native" / "policy.hpp"
+
+
+def is_fingerprint(value):
+    return isinstance(value, str) and len(value) == 64 and all(ch in "0123456789abcdef" for ch in value)
+
+
 def model_digest(path):
     return sha256(path.read_bytes()).hexdigest()
 
@@ -50,8 +58,19 @@ def check_nnue_engines(info, duel=False):
                 or cfg.get("data", {}).get(MODELS[model]) != digest):
             raise ValueError(f"Invalid {role} model or search configuration")
     new, ref = info["current"], info["opponent"]
+    for cfg in (new, ref):
+        if "policy" in cfg or "policy_sha256" in cfg:
+            if (cfg.get("policy") is not True or not cfg["nnue"]
+                    or not is_fingerprint(cfg.get("policy_sha256"))
+                    or not is_fingerprint(cfg.get("native_library_sha256"))
+                    or not is_fingerprint(cfg.get("native_source_sha256"))):
+                raise ValueError("Invalid policy identity")
     if new["model_sha256"] == ref["model_sha256"]:
-        raise ValueError("Two different model files are required")
+        # A policy-only experiment deliberately fixes the value net.
+        if (not duel or new.get("policy_sha256") == ref.get("policy_sha256")
+                or any(not is_fingerprint(ref.get(k)) or not is_fingerprint(new.get(k))
+                       or new[k] == ref[k] for k in ("native_source_sha256", "native_library_sha256"))):
+            raise ValueError("Two distinct value or policy models are required")
     if not new.get("weights") or new["weights"] != ref.get("weights"):
         raise ValueError("Different base weights")
     for name in BOOKS:
@@ -95,6 +114,8 @@ class Entrant(Contestant):
                     self.searcher.nnue = variant == "nnue"
                 self.model_path = Path(package.__file__).parent / "data" / MODELS[variant]
                 self.model_sha256 = model_digest(self.model_path)
+                path = policy_header(Path(package.__file__).parent)
+                self.policy_sha256 = model_digest(path) if variant == "nnue" and path.is_file() else None
                 import_module(package.__name__ + "." + variant).load_model()
 
     def choose(self, options, quiet):
@@ -119,6 +140,8 @@ class Entrant(Contestant):
                 raise RuntimeError("Model or backend changed during the game")
             row.update(backend="native" if source == "search" else source,
                        model_sha256=self.model_sha256)
+            if self.policy_sha256 is not None:
+                row.update(policy_sha256=self.policy_sha256)
         return move, row
 
 
@@ -188,6 +211,7 @@ def verify(doc):
             if opts.variant == "nnue":
                 backend = "native" if r["source"] == "search" else r["source"]
                 if (r.get("backend") != backend
+                        or r.get("policy_sha256") != opts.engines[r["player"]].get("policy_sha256")
                         or r.get("model_sha256") != opts.engines[r["player"]]["model_sha256"]):
                     raise ValueError("Invalid backend or model fingerprint in move record")
             if not 0 < r["effective_ms"] <= opts.time_ms or not isfinite(r["elapsed_ms"]) or r["elapsed_ms"] < 0:
@@ -230,6 +254,8 @@ def engines(opts):
             digest = model_digest(folder / "data" / name)
             cfg.update(nnue=model == "nnue", neural=model == "neural",
                        model=name, model_sha256=digest)
+            if model == "nnue" and policy_header(folder).is_file():
+                cfg.update(policy=True, policy_sha256=model_digest(policy_header(folder)))
             cfg["data"] = {**{k: cfg["data"][k] for k in BOOKS}, name: digest}
         check_nnue_engines({"current": new, "opponent": ref}, duel)
     return {"current": new, "opponent": ref}

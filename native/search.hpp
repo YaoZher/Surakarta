@@ -17,6 +17,22 @@ using Cancel = int (*)();
 struct Timeout {};
 struct Result { int score, move; };
 
+// Local to a single root window. Only publish a challenger after its
+// complete PV search returns inside the window, never after a null-window
+// probe, a fail-high or an interruption in a subtree.
+struct RootProgress {
+    int first = -1, first_upper = 0, candidate = -1, value = 0;
+    void observe(int searched, int id, int score, int alpha, int beta) {
+        if (!searched) {
+            first = id;
+            first_upper = std::max(score, alpha);
+        } else if (score > alpha && score < beta) {
+            candidate = id;
+            value = score;
+        }
+    }
+};
+
 // One independent session per Searcher. Python owns iterative deepening,
 // aspiration retries, the deadline and the last fully completed result.
 class Search {
@@ -24,6 +40,7 @@ class Search {
     Config cfg;
     Table table;
     std::unordered_map<Bits, int> prior;
+    std::array<Bits, 64> prior_mask{};
     bool repeated = false;
     Clock::time_point deadline;
     Cancel cancelled = nullptr;
@@ -73,9 +90,15 @@ class Search {
     }
 
     int previous(Bits code, const Path& path) const {
-        auto it = prior.find(code);
-        return (it == prior.end() ? 0 : it->second)
-            + static_cast<int>(std::count(path.begin(), path.end(), code));
+        // Most nodes never occurred in the played game. A missing bit
+        // excludes a match. Every positive still requires an exact lookup.
+        int n = 0;
+        if (prior_mask[(code >> 6) & 63] & (Bits{1} << (code & 63))) {
+            auto it = prior.find(code);
+            if (it != prior.end()) n = it->second;
+        }
+        for (auto ancestor : path) n += code == ancestor;
+        return n;
     }
 
     bool trapped(const Position& p, int quiet, const Path& path, bool after_capture) const {
@@ -169,7 +192,8 @@ class Search {
         bool reduce = (cfg.use_lmr() || master) && ply >= 2 && depth >= 3 && depth <= (master ? 6 : 4)
             && beta == alpha + 1 && std::abs(alpha) < win / 2;
         Move hint;
-        if (auto entry = table.find(key, stats)) {
+        const auto* entry = table.find(key, stats);
+        if (entry) {
             hint = entry->best;
             if (!root && entry->depth == depth && entry->bound != Bound::MoveOnly) {
                 ++stats.tt_hits;
@@ -203,7 +227,7 @@ class Search {
             } else {
                 if (!picker) {
                     p.generate(true, moves[ply]);
-                    picker.emplace(ordering, p, moves[ply], hint, ply, false);
+                    picker.emplace(ordering, p, moves[ply], hint, ply, false, depth);
                 }
                 if (!picker->next(move)) break;
                 if (first_hint && move == hint) continue;
@@ -243,6 +267,7 @@ class Search {
                 if (alpha < score && score < beta)
                     score = search_child(depth - 1, -beta, -score);
             }
+            if (root) partial.observe(searched, move.id(), score, alpha, beta);
             if (score > best) {
                 best = score;
                 chosen = move;
@@ -265,29 +290,36 @@ class Search {
         if (best <= original) flag = Bound::Upper;
         else if (best >= beta) flag = Bound::Lower;
         if (stats.lmr_skips != skips) flag = Bound::MoveOnly;
-        table.store(std::move(key), {depth, best, flag, chosen}, stats);
+        table.store(std::move(key), {depth, best, flag, chosen}, stats, entry != nullptr);
         if (root) *root = chosen;
         return best;
     }
 
 public:
+    RootProgress partial;
     Stats stats;
     Ordering ordering;
 
     Search(const Config& config, const Bits* history, int count)
         : cfg(config), table(cfg.capacity) {
         ordering.master = cfg.master();
+        // Bit 16 turns off only the policy for same-binary search comparisons.
+        ordering.policy_enabled = cfg.master() && cfg.use_nnue() && !(cfg.search_flags & 16);
         if (cfg.master()) leaves.resize(65536);
         if (cfg.use_nnue()) {
             cfg.nnue.fold_piece_features();
             layers.resize(58);
         }
-        for (int i = 0; i < count; ++i)
-            if (++prior[history[i]] > 1) repeated = true;
+        for (int i = 0; i < count; ++i) {
+            const auto code = history[i];
+            prior_mask[(code >> 6) & 63] |= Bits{1} << (code & 63);
+            if (++prior[code] > 1) repeated = true;
+        }
     }
 
     Result run(const Position& p, int depth, int alpha, int beta, int quiet,
                double seconds, Cancel stop) {
+        partial = {};
         deadline = Clock::now() + std::chrono::duration_cast<Clock::duration>(
             std::chrono::duration<double>(seconds));
         cancelled = stop;

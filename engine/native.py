@@ -133,6 +133,7 @@ def _open(path):
         bind("destroy", None, _P)
         bind("begin", _I, _P, _Ints, _Ints, _Ints, _I, _D)
         bind("root", _I, _P, _U, _U, _I, _I, _I, _I, _I, _D, _Stop, _Ints)
+        bind("root_progress", _I, _P, _Ints, _I)
         bind("finish", None, _P, c.POINTER(_Stats), _Ints, _Ints)
         bind("probe", _I, config, _U, _U, _I, _I, _Ints, _I, _Ints, _Hashes)
         return lib
@@ -236,6 +237,20 @@ class Session:
         if move not in self.legal:
             raise NativeError("Native engine returned an illegal move")
         return result[0], move
+
+    def improvement(self, previous, margin):
+        """Require the prior PV and its challenger to have both been searched."""
+        data = (_I * 4)()
+        if self.lib.sa_root_progress(self.ptr, data, len(data)) != len(data):
+            raise NativeError("Invalid root telemetry")
+        first, upper, candidate, value = data
+        if (first != _encode(previous) or candidate < 0 or first == candidate
+                or value - upper < margin):
+            return None
+        move = _decode(candidate)
+        if move not in self.legal:
+            raise NativeError("Invalid root challenger")
+        return move, value, value - upper
 
     def finish(self, ai):
         stats, history, killers = _Stats(), _Values(), (_I * 128)()

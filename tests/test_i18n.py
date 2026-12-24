@@ -84,9 +84,10 @@ class ArabicInterfaceTests(unittest.TestCase):
         panel=SettingsPanel(AISettings())
         panel.open(AISettings())
         self.assertLess(panel.depth_plus.left,panel.depth_minus.left)
-        before=panel.settings.depth
-        panel.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN,button=1,pos=panel.depth_plus.center))
-        self.assertGreater(panel.settings.depth,before)
+        self.assertEqual(panel.settings.depth, 12)
+        for control, expected in ((panel.depth_plus, 12), (panel.depth_minus, 11), (panel.depth_plus, 12)):
+            panel.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=control.center))
+            self.assertEqual(panel.settings.depth, expected)
         panel.draw(self.screen)
         I18n.set_language('zh')
         panel.draw(self.screen)

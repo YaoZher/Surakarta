@@ -52,6 +52,7 @@ API int sa_begin(Search* search, const int* history, const int* opening,
             || !(scale >= 0 && scale <= 2)) return -1;
     search->stats = {};
     auto& order = search->ordering;
+    order.counters = {};
     order.killer_hits = 0;
     order.killers = {};
     order.scale = scale;
@@ -83,4 +84,25 @@ API void sa_finish(Search* search, Stats* stats, int* history, int* killers) {
     std::copy(order.history.begin(), order.history.end(), history);
     for (const auto& pair : order.killers)
         for (Move move : pair) *killers++ = move.id();
+}
+
+API int sa_root_progress(const Search* search, int* out, int size) {
+    if (!search || !out || size < 4) return -1;
+    const auto& p = search->partial;
+    out[0] = p.first;
+    out[1] = p.first_upper;
+    out[2] = p.candidate;
+    out[3] = p.value;
+    return 4;
+}
+
+// Optional diagnostics, independent of the version-5 configuration and stats.
+// Counts span all iterations since the last sa_begin, including a timed-out one.
+API int sa_search_counters(Search* search, long long* out, int capacity) {
+    if (!search || !out || capacity < 8) return -1;
+    const auto& c = search->ordering.counters;
+    const long long data[] = {c.policy_nodes, c.policy_moves, c.policy_reorders, c.policy_root_nodes,
+                              c.hint_hits, c.hint_cutoffs, c.extra_lmr, c.extra_researches};
+    std::copy_n(data, 8, out);
+    return 8;
 }

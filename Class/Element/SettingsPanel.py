@@ -15,7 +15,7 @@ from Class.Settings import (
 
 _PRESET_NAMES = {"light": "轻量", "balanced": "均衡", "deep": "深入"}
 _PROFILES = {"baseline": "基准", "candidate_016": "候选", "solid": "稳健",
-             "paper_2022": "论文试验", "tuned_2026": "自动调参", "nnue": "NNUE 三代"}
+             "paper_2022": "论文试验", "tuned_2026": "自动调参", "nnue": "NNUE 四代强化版"}
 
 
 class SettingsPanel:

@@ -92,7 +92,7 @@ class MyMenu:
             if cfg.master:
                 self.mode_label.content = "增强版 · 动态搜索" if cfg.dynamic_depth else "增强版 · 常规搜索"
             if cfg.nnue:
-                self.mode_label.content = "NNUE 三代 · 动态搜索" if cfg.dynamic_depth else "NNUE 三代 · 常规搜索"
+                self.mode_label.content = "NNUE 四代强化版 · 动态搜索" if cfg.dynamic_depth else "NNUE 四代强化版 · 常规搜索"
             self.profile_label.content = cfg.profile_label
             self.depth_label.content = I18n.translate("基础 {n} 层 · {time} s").format(
                 n=cfg.depth, time=f"{cfg.time_ms / 1000:g}")

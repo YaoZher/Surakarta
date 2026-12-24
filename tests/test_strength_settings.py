@@ -10,7 +10,7 @@ class StrengthSettingsTests(unittest.TestCase):
         custom = AISettings(depth=8, time_ms=2000, total_time_ms=0,
                             eval_profile="solid", endgame_bonus=False)
         self.assertIsNone(custom.preset)
-        self.assertEqual(AISettings(depth=5).preset, "balanced")
+        self.assertEqual(AISettings(depth=5, time_ms=5_000).preset, "balanced")
         for name, pair in STRENGTH_PRESETS.items():
             applied = custom.with_preset(name)
             self.assertEqual((applied.depth, applied.time_ms), pair)

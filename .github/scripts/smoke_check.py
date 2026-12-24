@@ -30,7 +30,10 @@ def check_sources() -> dict:
         actual = hashlib.sha256((ROOT / "engine" / filename).read_bytes()).hexdigest()
         if actual != version[field]:
             raise AssertionError(f"VERSION.json checksum mismatch: engine/{filename}")
-    print("PASS: source and NNUE checksums in VERSION.json")
+    policy = ROOT / "native" / "policy.hpp"
+    if hashlib.sha256(policy.read_bytes()).hexdigest() != version["policy_sha256"]:
+        raise AssertionError("VERSION.json checksum mismatch: native/policy.hpp")
+    print("PASS: source, NNUE and move policy checksums in VERSION.json")
     return version
 
 
