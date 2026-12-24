@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from functools import lru_cache
 
 from .board import BOARD_MASK, BoardState, Color, opponent
@@ -81,6 +82,22 @@ def terminal_score(
     return WIN_SCORE - ply if result.winner == board.side_to_move else -WIN_SCORE + ply
 
 
+def safe_target_count(board: BoardState, color: Color, captures: list[Move]) -> int:
+    """Count targets with a legal capture that cannot be recaptured on its landing square."""
+    if not captures:
+        return 0
+    if board.side_to_move != color:
+        board = replace(board, side_to_move=color)
+    safe = set()
+    for move in captures:
+        if move.end in safe:
+            continue
+        # Vacating a different source can open a different reply to the same target.
+        if not any(reply.end == move.end for reply in board.apply(move).legal_captures()):
+            safe.add(move.end)
+    return len(safe)
+
+
 def evaluate(
     board: BoardState,
     perspective: Color | None = None,
@@ -153,6 +170,11 @@ def evaluate(
             - sum(1 for sq in enemy_targets if in_bounds(sq) and board.at(sq) == color)
         )
     score += threatened_delta * threatened_piece_weight
+    if weights.safe_target:
+        score += weights.safe_target * (
+            safe_target_count(board, color, my_captures)
+            - safe_target_count(board, enemy, enemy_captures)
+        )
     for row in position_rows:
         score += row[own_bits & 63] - row[enemy_bits & 63]
         own_bits >>= 6

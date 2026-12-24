@@ -45,6 +45,8 @@ class _Stats(c.Structure):
 
 def _configure(ai, limits):
     w = ai.eval_weights
+    if w.safe_target:
+        raise NativeError("Safe capture evaluation requires Python")
     # Compute integer means here, preserving Python floor division.
     coeff = (
         w.piece_value, w.mobility, (w.capture_opportunity + w.enemy_capture_threat) // 2,

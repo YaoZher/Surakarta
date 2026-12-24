@@ -27,6 +27,8 @@ class EvalWeights:
     # Experimental blend with the position matrix on p.124 of Li et al. 2022.
     # Zero preserves every existing profile; 100 uses twice the paper matrix.
     paper_position_blend: int = 0
+    # Bonus per distinct target with at least one capture safe from immediate recapture.
+    safe_target: int = 0
 
     def to_dict(self) -> dict[str, int]:
         return asdict(self)
