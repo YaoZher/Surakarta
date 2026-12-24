@@ -8,6 +8,13 @@ from engine.evaluate import evaluate, safe_target_count
 
 
 class CaptureSafetyTests(unittest.TestCase):
+    def test_trial_changes_one_weight_without_replacing_the_default(self):
+        from Class.Settings import PROFILE_OPTIONS
+        paper = get_eval_weights("paper_2022")
+        self.assertEqual(paper.safe_target, 0)
+        self.assertEqual(get_eval_weights("paper_safe_80"), replace(paper, safe_target=80))
+        self.assertNotIn("paper_safe_80", PROFILE_OPTIONS)
+
     def test_landing_square_must_be_safe_after_vacating_the_source(self):
         paper = get_eval_weights("paper_2022")
         trial = replace(paper, safe_target=80)
